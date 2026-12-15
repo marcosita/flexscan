@@ -36,6 +36,7 @@ data class DashboardTemplate(
                 showTachometerCluster = true,
                 clusterStyle = ClusterStyle.DUAL_SIDE_BY_SIDE,
                 metrics = listOf(
+                    DashboardMetric.INSTANT_CONSUMPTION,
                     DashboardMetric.COOLANT_TEMP,
                     DashboardMetric.BATTERY_VOLTAGE
                 )
@@ -68,6 +69,7 @@ data class DashboardTemplate(
                 name = "Painel 3 • Técnico",
                 showTachometerCluster = true,
                 metrics = listOf(
+                    DashboardMetric.INSTANT_CONSUMPTION,
                     DashboardMetric.MAP_PRESSURE,
                     DashboardMetric.THROTTLE_TPS,
                     DashboardMetric.INTAKE_TEMP,

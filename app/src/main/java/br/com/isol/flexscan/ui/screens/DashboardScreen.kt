@@ -359,6 +359,12 @@ private fun TachometerClusterCard(
         if (compact) 216.dp else 252.dp
     }
 
+    val instantConsumptionText = when {
+        telemetry.rpm <= 0 -> "— km/L"
+        telemetry.speedKmh <= 3 -> String.format(Locale("pt", "BR"), "%.2f L/h", telemetry.instantLitersPerHour)
+        else -> String.format(Locale("pt", "BR"), "%.1f km/L", telemetry.instantConsumptionKmL)
+    }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = AutoSurface),
         border = BorderStroke(1.dp, AutoBorder),
@@ -416,6 +422,13 @@ private fun TachometerClusterCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     GearAndEcoRow(telemetry = telemetry)
+                    Text(
+                        text = "Consumo: $instantConsumptionText",
+                        color = EmeraldPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                     Text(
                         text = "TPS ${telemetry.throttlePct.toInt()}%",
                         color = TextSecondary,
@@ -477,7 +490,14 @@ private fun TachometerClusterCard(
                         color = if (telemetry.rpm >= 6500) RedDanger else CyanAccent,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = instantConsumptionText,
+                        color = EmeraldPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
                     )
                     Text(
                         text = "TPS ${telemetry.throttlePct.toInt()}%",
