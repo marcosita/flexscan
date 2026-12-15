@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="flexscan_bg">#0B111A</color>
+    <color name="flexscan_surface">#131C2A</color>
+    <color name="flexscan_emerald">#10B981</color>
+    <color name="flexscan_cyan">#38BDF8</color>
+</resources>
+

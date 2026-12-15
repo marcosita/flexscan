@@ -1,0 +1,1300 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DriveScan OBD2 - Telemetria & Diagnóstico Automotivo</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        auto: {
+                            bg: '#090D16',
+                            card: '#111827',
+                            cardHover: '#1A2333',
+                            border: '#1F2937',
+                            accent: '#10B981', // Verde esmeralda
+                            blue: '#3B82F6',   // Azul elétrico
+                            amber: '#F59E0B',  // Âmbar alerta
+                            danger: '#EF4444', // Vermelho RPM/Erro
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Estilização personalizada da scrollbar dentro da tela do smartphone */
+        .phone-scroll::-webkit-scrollbar {
+            width: 4px;
+        }
+        .phone-scroll::-webkit-scrollbar-track {
+            background: #090D16;
+        }
+        .phone-scroll::-webkit-scrollbar-thumb {
+            background: #1F2937;
+            border-radius: 9999px;
+        }
+        .phone-scroll::-webkit-scrollbar-thumb:hover {
+            background: #374151;
+        }
+
+        /* Animações suaves para o cluster */
+        .gauge-arc {
+            transition: stroke-dashoffset 0.15s ease-out, stroke 0.2s ease;
+        }
+        .needle-group {
+            transition: transform 0.15s ease-out;
+            transform-origin: 140px 140px;
+        }
+        @keyframes pulse-glow {
+            0%, 100% { opacity: 1; box-shadow: 0 0 12px rgba(16, 185, 129, 0.4); }
+            50% { opacity: 0.7; box-shadow: 0 0 20px rgba(16, 185, 129, 0.7); }
+        }
+        .status-pulse {
+            animation: pulse-glow 2.5s infinite;
+        }
+        @keyframes scan-sweep {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .scanning-spin {
+            animation: scan-sweep 1s linear infinite;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col items-center justify-center p-2 sm:p-6 selection:bg-emerald-500 selection:text-white">
+
+    <!-- Fundo sutil estilo fibra de carbono / radial -->
+    <div class="fixed inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black -z-10"></div>
+
+    <!-- Moldura Realista de Smartphone Android -->
+    <div class="relative w-full max-w-[412px] h-[850px] max-h-[94vh] bg-slate-900 rounded-[46px] p-[11px] shadow-[0_25px_70px_-15px_rgba(0,0,0,0.9),0_0_0_2px_#334155,inset_0_0_6px_rgba(255,255,255,0.15)] flex flex-col overflow-hidden">
+        
+        <!-- Botões físicos laterais decorativos (Volume e Power) -->
+        <div class="hidden sm:block absolute -right-[4px] top-36 w-[3px] h-14 bg-slate-700 rounded-r"></div>
+        <div class="hidden sm:block absolute -right-[4px] top-56 w-[3px] h-10 bg-slate-700 rounded-r"></div>
+
+        <!-- Tela Interna do Android -->
+        <div class="relative w-full h-full bg-auto-bg rounded-[36px] flex flex-col overflow-hidden border border-slate-800">
+            
+            <!-- Barra de Status Android + Câmera Punch-Hole -->
+            <div class="h-9 px-6 pt-1 flex items-center justify-between text-[11px] font-medium text-slate-300 bg-auto-bg z-20 shrink-0 select-none">
+                <span id="status-clock" class="font-mono font-semibold">10:25</span>
+                <!-- Câmera Frontal Punch-Hole -->
+                <div class="w-3.5 h-3.5 bg-black rounded-full border border-slate-800 shadow-inner flex items-center justify-center">
+                    <div class="w-1.5 h-1.5 rounded-full bg-indigo-950/80"></div>
+                </div>
+                <div class="flex items-center gap-1.5 text-slate-300">
+                    <i data-lucide="bluetooth" class="w-3.5 h-3.5 text-blue-400"></i>
+                    <i data-lucide="wifi" class="w-3.5 h-3.5"></i>
+                    <div class="flex items-center gap-0.5">
+                        <span class="text-[10px]">94%</span>
+                        <i data-lucide="battery-charging" class="w-3.5 h-3.5 text-emerald-400"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Toast / Mensagem Flutuante Interna (Substitui alert/confirm) -->
+            <div id="app-toast" class="hidden absolute top-11 left-4 right-4 z-50 bg-slate-800/95 backdrop-blur-md border border-emerald-500/40 text-slate-100 px-3.5 py-2.5 rounded-xl shadow-2xl text-xs flex items-center gap-2.5 transition-all">
+                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                <span id="app-toast-msg" class="leading-tight">Ação realizada com sucesso.</span>
+            </div>
+
+            <!-- Modal de Confirmação Limpar DTCs -->
+            <div id="clear-dtc-modal" class="hidden absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-5">
+                <div class="bg-auto-card border border-slate-700 rounded-2xl p-5 w-full shadow-2xl">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="w-10 h-10 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400">
+                            <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-bold text-sm text-white">Limpar Códigos (Mode 04)?</h3>
+                            <p class="text-[11px] text-slate-400">Apaga a luz da injeção (MIL) e histórico</p>
+                        </div>
+                    </div>
+                    <p class="text-xs text-slate-300 leading-relaxed mb-4">
+                        Certifique-se de que o motor esteja desligado com a ignição ligada (chave no estágio 2). Os monitores de emissão serão reiniciados.
+                    </p>
+                    <div class="flex gap-2.5">
+                        <button onclick="closeClearModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition">
+                            Cancelar
+                        </button>
+                        <button onclick="confirmClearDTC()" class="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-semibold text-white shadow-lg shadow-red-600/20 transition">
+                            Confirmar Limpeza
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ===================================================================== -->
+            <!-- CONTEÚDO PRINCIPAL (ÁREA ROLÁVEL DAS 5 ABAS)                          -->
+            <!-- ===================================================================== -->
+            <main class="flex-1 overflow-y-auto phone-scroll px-4 pt-1 pb-4 relative">
+
+                <!-- =============================================================== -->
+                <!-- ABA 1: PAINEL (TEMPO REAL)                                      -->
+                <!-- =============================================================== -->
+                <section id="tab-painel" class="space-y-3">
+                    <!-- Cabeçalho de Status OBD2 -->
+                    <div class="bg-auto-card/90 border border-auto-border rounded-2xl p-2.5 shadow-lg">
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 status-pulse shrink-0"></span>
+                                <span class="text-[11px] font-semibold text-emerald-400 truncate">ELM327 Bluetooth Conectado</span>
+                            </div>
+                            <button id="btn-simulate" onclick="toggleSimulation()" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 active:scale-95 text-[10px] font-bold text-white flex items-center gap-1 shadow-md shadow-blue-600/20 transition shrink-0">
+                                <i id="sim-icon" data-lucide="gauge" class="w-3 h-3"></i>
+                                <span id="sim-text">Simular Condução</span>
+                            </button>
+                        </div>
+                        <div class="mt-1.5 pt-1.5 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                            <span id="header-car-model" class="text-slate-300 font-sans font-medium truncate">VW Golf 1.4 TSI</span>
+                            <span>•</span>
+                            <span id="header-latency">Latência: 16ms</span>
+                            <span>•</span>
+                            <span id="header-voltage" class="text-emerald-400">13.8V</span>
+                        </div>
+                    </div>
+
+                    <!-- Cluster Digital Esportivo (SVG) -->
+                    <div class="relative bg-gradient-to-b from-[#111827] to-[#0B101B] border border-slate-800/90 rounded-3xl p-2 shadow-inner flex flex-col items-center justify-center">
+                        <svg viewBox="0 0 280 235" class="w-full max-w-[285px] h-auto overflow-visible select-none">
+                            <defs>
+                                <!-- Gradiente do Arco de RPM -->
+                                <linearGradient id="rpmGradient" x1="0%" y1="100%" x2="100%" y2="0%">
+                                    <stop offset="0%" stop-color="#3B82F6" />
+                                    <stop offset="65%" stop-color="#10B981" />
+                                    <stop offset="82%" stop-color="#F59E0B" />
+                                    <stop offset="100%" stop-color="#EF4444" />
+                                </linearGradient>
+                                <!-- Glow suave -->
+                                <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+                                    <feGaussianBlur stdDeviation="3" result="blur" />
+                                    <feComposite in="SourceGraphic" in2="blur" operator="over" />
+                                </filter>
+                            </defs>
+
+                            <!-- Anel externo decorativo -->
+                            <circle cx="140" cy="135" r="112" fill="none" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="3 3" />
+
+                            <!-- Trilha de fundo do Conta-Giros (240 graus: de 150° a 390°) -->
+                            <path d="M 53.4 185 A 100 100 0 1 1 226.6 185" fill="none" stroke="#1F2937" stroke-width="14" stroke-linecap="round" />
+
+                            <!-- Faixa Vermelha (Redline 6.5 a 8k RPM) -->
+                            <path d="M 218.5 73.2 A 100 100 0 0 1 226.6 185" fill="none" stroke="#EF4444" stroke-opacity="0.35" stroke-width="14" stroke-linecap="round" />
+
+                            <!-- Arco Ativo Dinâmico do RPM -->
+                            <path id="rpm-active-arc" d="M 53.4 185 A 100 100 0 1 1 226.6 185" fill="none" stroke="url(#rpmGradient)" stroke-width="14" stroke-linecap="round"
+                                  stroke-dasharray="418.88" stroke-dashoffset="300" filter="url(#glow)" class="gauge-arc" />
+
+                            <!-- Marcações Numéricas (0 a 8 x1000 RPM) -->
+                            <g font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" text-anchor="middle" dominant-baseline="middle">
+                                <text x="72" y="174" fill="#94A3B8">0</text>
+                                <text x="62" y="135" fill="#94A3B8">1</text>
+                                <text x="72" y="96" fill="#94A3B8">2</text>
+                                <text x="101" y="67" fill="#94A3B8">3</text>
+                                <text x="140" y="57" fill="#E2E8F0">4</text>
+                                <text x="179" y="67" fill="#E2E8F0">5</text>
+                                <text x="208" y="96" fill="#F59E0B">6</text>
+                                <text x="218" y="135" fill="#EF4444">7</text>
+                                <text x="208" y="174" fill="#EF4444">8</text>
+                            </g>
+
+                            <!-- Subtítulo RPM -->
+                            <text x="140" y="84" font-family="Inter, sans-serif" font-size="9" font-weight="600" fill="#64748B" text-anchor="middle" letter-spacing="1">RPM x1000</text>
+                            <text id="rpm-exact-text" x="140" y="97" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#38BDF8" text-anchor="middle">2.150</text>
+
+                            <!-- Indicador ECO (Esquerda) -->
+                            <g id="eco-badge" transform="translate(86, 122)">
+                                <rect x="0" y="0" width="34" height="18" rx="6" fill="#10B981" fill-opacity="0.18" stroke="#10B981" stroke-width="1" />
+                                <text x="17" y="12" font-family="Inter, sans-serif" font-size="8.5" font-weight="800" fill="#10B981" text-anchor="middle">ECO</text>
+                            </g>
+
+                            <!-- Indicador de Marcha (Direita) -->
+                            <g transform="translate(162, 120)">
+                                <rect x="0" y="0" width="30" height="22" rx="6" fill="#1E293B" stroke="#334155" stroke-width="1" />
+                                <text id="gear-text" x="15" y="15" font-family="JetBrains Mono, monospace" font-size="12" font-weight="800" fill="#F8FAFC" text-anchor="middle">D4</text>
+                            </g>
+
+                            <!-- Velocímetro Digital Central Grande -->
+                            <text id="speed-text" x="140" y="168" font-family="JetBrains Mono, monospace" font-size="44" font-weight="800" fill="#FFFFFF" text-anchor="middle" letter-spacing="-1">82</text>
+                            <text x="140" y="187" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#94A3B8" text-anchor="middle">km/h</text>
+
+                            <!-- Barra inferior de Posição do Acelerador (TPS) -->
+                            <text x="140" y="207" font-family="Inter, sans-serif" font-size="8.5" font-weight="600" fill="#64748B" text-anchor="middle">ACELERADOR (TPS): <tspan id="tps-text" fill="#CBD5E1" font-family="JetBrains Mono">24%</tspan></text>
+                            <rect x="90" y="213" width="100" height="4" rx="2" fill="#1E293B" />
+                            <rect id="tps-bar" x="90" y="213" width="24" height="4" rx="2" fill="#3B82F6" class="gauge-arc" />
+                        </svg>
+                    </div>
+
+                    <!-- Grid 2x3 de Cards de Telemetria em Tempo Real -->
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <!-- Card 1: Consumo Instantâneo -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3 flex flex-col justify-between">
+                            <div class="flex items-center justify-between text-slate-400">
+                                <span class="text-[10px] font-bold uppercase tracking-wider">Consumo Inst.</span>
+                                <i data-lucide="droplets" class="w-3.5 h-3.5 text-emerald-400"></i>
+                            </div>
+                            <div class="my-1.5 flex items-baseline gap-1">
+                                <span id="val-inst-cons" class="font-mono text-xl font-extrabold text-white">14,2</span>
+                                <span class="text-[11px] font-medium text-slate-400">km/L</span>
+                            </div>
+                            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                <div id="bar-inst-cons" class="h-full bg-emerald-400 rounded-full transition-all duration-200" style="width: 71%"></div>
+                            </div>
+                        </div>
+
+                        <!-- Card 2: Temperatura do Motor -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3 flex flex-col justify-between">
+                            <div class="flex items-center justify-between text-slate-400">
+                                <span class="text-[10px] font-bold uppercase tracking-wider">Temp. Motor</span>
+                                <i data-lucide="thermometer" class="w-3.5 h-3.5 text-sky-400"></i>
+                            </div>
+                            <div class="my-1.5 flex items-baseline gap-1">
+                                <span id="val-coolant" class="font-mono text-xl font-extrabold text-white">92</span>
+                                <span class="text-xs font-semibold text-slate-400">°C</span>
+                            </div>
+                            <div class="flex items-center gap-1 text-[10px] font-semibold text-emerald-400" id="status-coolant">
+                                <i data-lucide="leaf" class="w-3 h-3"></i>
+                                <span>Ideal • Normal</span>
+                            </div>
+                        </div>
+
+                        <!-- Card 3: Consumo Médio da Viagem -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3 flex flex-col justify-between">
+                            <div class="flex items-center justify-between text-slate-400">
+                                <span class="text-[10px] font-bold uppercase tracking-wider">Consumo Médio</span>
+                                <i data-lucide="route" class="w-3.5 h-3.5 text-blue-400"></i>
+                            </div>
+                            <div class="my-1.5 flex items-baseline gap-1">
+                                <span id="val-avg-cons" class="font-mono text-xl font-extrabold text-white">13,6</span>
+                                <span class="text-[11px] font-medium text-slate-400">km/L</span>
+                            </div>
+                            <div class="text-[10px] text-slate-400 font-mono">
+                                Distância: <span id="val-trip-dist" class="text-slate-200">18,4 km</span>
+                            </div>
+                        </div>
+
+                        <!-- Card 4: Carga do Motor -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3 flex flex-col justify-between">
+                            <div class="flex items-center justify-between text-slate-400">
+                                <span class="text-[10px] font-bold uppercase tracking-wider">Carga Motor</span>
+                                <i data-lucide="cpu" class="w-3.5 h-3.5 text-amber-400"></i>
+                            </div>
+                            <div class="my-1.5 flex items-baseline gap-1">
+                                <span id="val-load" class="font-mono text-xl font-extrabold text-white">34</span>
+                                <span class="text-xs font-semibold text-slate-400">%</span>
+                            </div>
+                            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                <div id="bar-load" class="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full transition-all duration-200" style="width: 34%"></div>
+                            </div>
+                        </div>
+
+                        <!-- Card 5: Pressão do Turbo / MAP -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3 flex flex-col justify-between">
+                            <div class="flex items-center justify-between text-slate-400">
+                                <span class="text-[10px] font-bold uppercase tracking-wider">Turbo / MAP</span>
+                                <i data-lucide="wind" class="w-3.5 h-3.5 text-cyan-400"></i>
+                            </div>
+                            <div class="my-1.5 flex items-baseline gap-1">
+                                <span id="val-boost" class="font-mono text-xl font-extrabold text-cyan-300">+0,6</span>
+                                <span class="text-[11px] font-medium text-slate-400">bar</span>
+                            </div>
+                            <div class="text-[10px] text-slate-400">
+                                Pressão positiva ativa
+                            </div>
+                        </div>
+
+                        <!-- Card 6: Nível de Combustível e Tipo -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3 flex flex-col justify-between">
+                            <div class="flex items-center justify-between text-slate-400">
+                                <span class="text-[10px] font-bold uppercase tracking-wider">Combustível</span>
+                                <i data-lucide="fuel" class="w-3.5 h-3.5 text-emerald-400"></i>
+                            </div>
+                            <div class="my-1.5 flex items-baseline gap-1">
+                                <span id="val-fuel-level" class="font-mono text-xl font-extrabold text-white">58</span>
+                                <span class="text-xs font-semibold text-slate-400">%</span>
+                            </div>
+                            <div class="text-[10px] font-medium text-emerald-400 truncate" id="badge-fuel-type">
+                                • Gasolina E27
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =============================================================== -->
+                <!-- ABA 2: CONSUMO (ESTATÍSTICAS & FLEX)                            -->
+                <!-- =============================================================== -->
+                <section id="tab-consumo" class="hidden space-y-3.5">
+                    <!-- Cabeçalho + Seletor de Período -->
+                    <div class="flex items-center justify-between pt-1">
+                        <div>
+                            <h1 class="text-base font-bold text-white">Estatísticas & Consumo</h1>
+                            <p class="text-[11px] text-slate-400">Telemetria calculada via MAF/AFR</p>
+                        </div>
+                        <select id="period-selector" onchange="updateStatsPeriod(this.value)" class="bg-auto-card border border-slate-700 text-xs font-semibold text-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-emerald-500">
+                            <option value="hoje">Hoje</option>
+                            <option value="7d">7 dias</option>
+                            <option value="30d" selected>30 dias</option>
+                        </select>
+                    </div>
+
+                    <!-- Card Principal de Resumo 2x2 -->
+                    <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 grid grid-cols-2 gap-y-3 gap-x-4 shadow-lg">
+                        <div>
+                            <span class="text-[11px] text-slate-400 block">Média Geral</span>
+                            <span id="stat-avg" class="font-mono text-xl font-extrabold text-white">12,8 <span class="text-xs font-normal text-slate-400">km/L</span></span>
+                        </div>
+                        <div>
+                            <span class="text-[11px] text-slate-400 block">Custo Estimado</span>
+                            <span id="stat-cost" class="font-mono text-xl font-extrabold text-emerald-400">R$ 242,50</span>
+                        </div>
+                        <div class="pt-2 border-t border-slate-800/80">
+                            <span class="text-[11px] text-slate-400 block">Eco Score</span>
+                            <span id="stat-eco" class="text-xs font-bold text-emerald-400">88/100 • Ótimo</span>
+                        </div>
+                        <div class="pt-2 border-t border-slate-800/80">
+                            <span class="text-[11px] text-slate-400 block">Distância Total</span>
+                            <span id="stat-dist" class="font-mono text-sm font-bold text-slate-200">420 km</span>
+                        </div>
+                    </div>
+
+                    <!-- Gráfico Interativo Chart.js -->
+                    <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5">
+                        <div class="flex items-center justify-between mb-2">
+                            <h2 class="text-xs font-bold text-slate-200">Consumo por Dia (km/L)</h2>
+                            <div class="flex items-center gap-3 text-[10px]">
+                                <span class="flex items-center gap-1 text-emerald-400"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Rodovia</span>
+                                <span class="flex items-center gap-1 text-blue-400"><span class="w-2 h-2 rounded-full bg-blue-400"></span>Urbano</span>
+                            </div>
+                        </div>
+                        <div class="h-40 w-full">
+                            <canvas id="consumptionChart"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Card de Análise Flex & Calculadora Rápida -->
+                    <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-2">
+                                <div class="w-7 h-7 rounded-lg bg-blue-500/15 flex items-center justify-center text-blue-400">
+                                    <i data-lucide="fuel" class="w-4 h-4"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-bold text-white">Análise Flex & Custo/km</h3>
+                                    <p id="flex-ratio-text" class="text-[11px] text-slate-400">Gasolina E27 (68%) vs Etanol (32%)</p>
+                                </div>
+                            </div>
+                            <span id="cost-per-km-badge" class="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 font-mono text-[11px] font-bold text-emerald-400">
+                                R$ 0,48/km
+                            </span>
+                        </div>
+                        <!-- Barra visual da mistura no tanque -->
+                        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden flex">
+                            <div id="flex-gas-bar" class="bg-amber-400 h-full transition-all duration-300" style="width: 68%"></div>
+                            <div id="flex-eth-bar" class="bg-emerald-400 h-full transition-all duration-300" style="width: 32%"></div>
+                        </div>
+                        <div class="flex justify-between text-[10px] text-slate-400">
+                            <span>AFR Estequiométrico: <strong id="afr-val" class="text-slate-200 font-mono">12.4:1</strong></span>
+                            <span>Preço base: <strong id="summary-fuel-price" class="text-slate-200 font-mono">R$ 6,15/L</strong></span>
+                        </div>
+                    </div>
+
+                    <!-- Barras de Eficiência de Condução -->
+                    <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-3">
+                        <div class="flex items-center gap-1.5">
+                            <i data-lucide="award" class="w-4 h-4 text-emerald-400"></i>
+                            <h3 class="text-xs font-bold text-white">Eficiência de Condução</h3>
+                        </div>
+
+                        <div class="space-y-2.5 text-[11px]">
+                            <div>
+                                <div class="flex justify-between mb-1">
+                                    <span class="text-slate-300">Aceleração Suave</span>
+                                    <span class="font-mono font-bold text-emerald-400">92%</span>
+                                </div>
+                                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                    <div class="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full" style="width: 92%"></div>
+                                </div>
+                            </div>
+
+                            <div>
+                                <div class="flex justify-between mb-1">
+                                    <span class="text-slate-300">Velocidade Constante</span>
+                                    <span class="font-mono font-bold text-emerald-400">85%</span>
+                                </div>
+                                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                    <div class="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full" style="width: 85%"></div>
+                                </div>
+                            </div>
+
+                            <div>
+                                <div class="flex justify-between mb-1">
+                                    <span class="text-slate-300">Frenagem Suave / Cut-Off</span>
+                                    <span class="font-mono font-bold text-amber-400">78%</span>
+                                </div>
+                                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                    <div class="h-full bg-gradient-to-r from-blue-500 to-amber-400 rounded-full" style="width: 78%"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =============================================================== -->
+                <!-- ABA 3: DIAGNÓSTICO (CÓDIGOS DTC)                                -->
+                <!-- =============================================================== -->
+                <section id="tab-diagnostico" class="hidden space-y-3.5">
+                    <div class="flex items-center justify-between pt-1">
+                        <div>
+                            <h1 class="text-base font-bold text-white">Diagnóstico OBD2</h1>
+                            <p class="text-[11px] text-slate-400">Protocolo ISO 15765-4 (CAN 500kbps)</p>
+                        </div>
+                        <button onclick="simulateFaultToggle()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-semibold text-amber-400 transition">
+                            Simular Falha
+                        </button>
+                    </div>
+
+                    <!-- Indicador Circular de Saúde do Veículo -->
+                    <div class="flex flex-col items-center justify-center py-2">
+                        <div id="health-ring" class="relative w-36 h-36 rounded-full border-4 border-emerald-500/30 bg-emerald-500/5 shadow-[0_0_30px_rgba(16,185,129,0.2)] flex flex-col items-center justify-center text-center p-3 transition-all">
+                            <div id="scan-spinner" class="hidden absolute inset-0 rounded-full border-4 border-transparent border-t-blue-400 scanning-spin"></div>
+                            <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Sistema:</span>
+                            <span id="health-status-main" class="text-2xl font-extrabold text-emerald-400 my-0.5">OK</span>
+                            <span id="health-status-sub" class="text-[10px] text-slate-300 leading-tight">Nenhum Erro Ativo</span>
+                        </div>
+                    </div>
+
+                    <!-- Botão Nova Varredura Completa -->
+                    <div>
+                        <button id="btn-scan-dtc" onclick="runFullScan()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition">
+                            <i data-lucide="search" class="w-4 h-4"></i>
+                            <span id="btn-scan-text">Nova Varredura Completa</span>
+                        </button>
+                        <p id="last-scan-time" class="text-center text-[10px] text-slate-400 mt-1.5">Último scan: Hoje, 10:15 • 4 módulos verificados</p>
+                    </div>
+
+                    <!-- Grid de Módulos (ECU, TCU, ABS, Emissões) -->
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div id="mod-ecu" class="bg-auto-card border border-auto-border rounded-2xl p-3">
+                            <div class="w-7 h-7 rounded-lg bg-blue-500/15 text-blue-400 flex items-center justify-center mb-2">
+                                <i data-lucide="cpu" class="w-4 h-4"></i>
+                            </div>
+                            <h3 class="text-xs font-bold text-white leading-tight">Injeção Eletrônica (ECU)</h3>
+                            <p id="mod-ecu-status" class="text-[10px] text-emerald-400 font-medium mt-1">OK • Sem códigos de falha</p>
+                        </div>
+
+                        <div id="mod-tcu" class="bg-auto-card border border-auto-border rounded-2xl p-3">
+                            <div class="w-7 h-7 rounded-lg bg-indigo-500/15 text-indigo-400 flex items-center justify-center mb-2">
+                                <i data-lucide="settings-2" class="w-4 h-4"></i>
+                            </div>
+                            <h3 class="text-xs font-bold text-white leading-tight">Transmissão (TCU)</h3>
+                            <p id="mod-tcu-status" class="text-[10px] text-emerald-400 font-medium mt-1">OK • DSG 7 Marchas</p>
+                        </div>
+
+                        <div id="mod-abs" class="bg-auto-card border border-auto-border rounded-2xl p-3">
+                            <div class="w-7 h-7 rounded-lg bg-cyan-500/15 text-cyan-400 flex items-center justify-center mb-2">
+                                <i data-lucide="disc" class="w-4 h-4"></i>
+                            </div>
+                            <h3 class="text-xs font-bold text-white leading-tight">Freios & ABS</h3>
+                            <p id="mod-abs-status" class="text-[10px] text-emerald-400 font-medium mt-1">OK • Sensores de roda</p>
+                        </div>
+
+                        <div id="mod-o2" class="bg-auto-card border border-auto-border rounded-2xl p-3">
+                            <div class="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-400 flex items-center justify-center mb-2">
+                                <i data-lucide="cloud" class="w-4 h-4"></i>
+                            </div>
+                            <h3 class="text-xs font-bold text-white leading-tight">Emissões & Sonda O2</h3>
+                            <p id="mod-o2-status" class="text-[10px] text-emerald-400 font-medium mt-1">Pronto / OK</p>
+                        </div>
+                    </div>
+
+                    <!-- Histórico de DTCs Expansível -->
+                    <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-1.5">
+                                <i data-lucide="history" class="w-4 h-4 text-slate-400"></i>
+                                <h3 class="text-xs font-bold text-white">Histórico de DTCs</h3>
+                            </div>
+                            <span id="dtc-count-badge" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">1 registro</span>
+                        </div>
+
+                        <div id="dtc-list" class="space-y-2">
+                            <!-- Item DTC 1 -->
+                            <div class="border border-slate-800 rounded-xl bg-slate-900/60 overflow-hidden">
+                                <button onclick="toggleDtcDetails('dtc-1')" class="w-full p-2.5 flex items-center justify-between text-left hover:bg-slate-800/40 transition">
+                                    <div class="min-w-0 pr-2">
+                                        <span class="font-mono text-xs font-bold text-amber-400">P0302</span>
+                                        <span class="text-xs text-slate-200"> - Falha de Ignição Cilindro 2</span>
+                                        <span class="block text-[10px] text-slate-400 mt-0.5">Status: Armazenado / Resolvido</span>
+                                    </div>
+                                    <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 shrink-0"></i>
+                                </button>
+                                <div id="dtc-1" class="hidden px-3 pb-3 pt-1 border-t border-slate-800/80 text-[11px] text-slate-300 space-y-1">
+                                    <p><strong class="text-slate-200">Descrição Técnica:</strong> A ECU detectou variação na velocidade angular do virabrequim indicando falha de combustão no cilindro #2.</p>
+                                    <p><strong class="text-slate-200">Causas Comuns:</strong> Vela de ignição desgastada, bobina individual defeituosa ou combustível adulterado.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Botão Limpar Códigos -->
+                        <button onclick="openClearModal()" class="w-full py-2.5 rounded-xl bg-red-600/90 hover:bg-red-600 text-white font-bold text-xs shadow-lg shadow-red-600/20 transition">
+                            Limpar Códigos de Falha (Clear DTC)
+                        </button>
+                    </div>
+                </section>
+
+                <!-- =============================================================== -->
+                <!-- ABA 4: VIAGENS (LOG DE PERCURSOS)                               -->
+                <!-- =============================================================== -->
+                <section id="tab-viagens" class="hidden space-y-3.5">
+                    <div class="flex items-center justify-between pt-1">
+                        <div>
+                            <h1 class="text-base font-bold text-white">Log de Viagens</h1>
+                            <p class="text-[11px] text-slate-400">Telemetria GPS + OBD2 sincronizada</p>
+                        </div>
+                        <button onclick="exportTripsCSV()" class="px-2.5 py-1.5 rounded-xl bg-auto-card hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-emerald-400 flex items-center gap-1.5 transition">
+                            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                            <span>Exportar CSV</span>
+                        </button>
+                    </div>
+
+                    <!-- Lista de Viagens -->
+                    <div class="space-y-3">
+                        <!-- Viagem 1 -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-2.5">
+                            <div class="flex items-start justify-between">
+                                <div>
+                                    <span class="text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">Hoje • 08:12 - 08:36</span>
+                                    <h3 class="text-xs font-bold text-white mt-0.5">Residência → Escritório Centro</h3>
+                                </div>
+                                <span class="font-mono text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-lg border border-emerald-500/20">
+                                    13,6 km/L
+                                </span>
+                            </div>
+
+                            <div class="grid grid-cols-4 gap-2 pt-2 border-t border-slate-800/80 text-center">
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Distância</span>
+                                    <span class="font-mono text-xs font-bold text-white">18,4 km</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Duração</span>
+                                    <span class="font-mono text-xs font-bold text-white">24 min</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Vel. Méd</span>
+                                    <span class="font-mono text-xs font-bold text-white">46 km/h</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Gasto Est.</span>
+                                    <span class="font-mono text-xs font-bold text-amber-400">R$ 8,32</span>
+                                </div>
+                            </div>
+
+                            <button onclick="toggleTripDetails('trip-detail-1')" class="w-full pt-1 flex items-center justify-center gap-1 text-[10px] font-semibold text-blue-400 hover:text-blue-300">
+                                <span>Ver telemetria detalhada</span>
+                                <i data-lucide="chevron-down" class="w-3 h-3"></i>
+                            </button>
+
+                            <div id="trip-detail-1" class="hidden pt-2 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+                                <div class="bg-slate-900/70 p-2 rounded-lg">
+                                    <span class="text-slate-400 block text-[10px]">RPM Máximo</span>
+                                    <span class="font-mono font-bold text-white">4.120 RPM</span>
+                                </div>
+                                <div class="bg-slate-900/70 p-2 rounded-lg">
+                                    <span class="text-slate-400 block text-[10px]">Temp. Máx Motor</span>
+                                    <span class="font-mono font-bold text-white">95 °C</span>
+                                </div>
+                                <div class="bg-slate-900/70 p-2 rounded-lg">
+                                    <span class="text-slate-400 block text-[10px]">Combustível Gasto</span>
+                                    <span class="font-mono font-bold text-white">1,35 Litros</span>
+                                </div>
+                                <div class="bg-slate-900/70 p-2 rounded-lg">
+                                    <span class="text-slate-400 block text-[10px]">Tempo em Marcha Lenta</span>
+                                    <span class="font-mono font-bold text-white">3 min 12s</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Viagem 2 -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-2.5">
+                            <div class="flex items-start justify-between">
+                                <div>
+                                    <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Ontem • 17:40 - 18:55</span>
+                                    <h3 class="text-xs font-bold text-white mt-0.5">Rodovia Anhanguera (Trecho Sul)</h3>
+                                </div>
+                                <span class="font-mono text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-lg border border-emerald-500/20">
+                                    16,4 km/L
+                                </span>
+                            </div>
+
+                            <div class="grid grid-cols-4 gap-2 pt-2 border-t border-slate-800/80 text-center">
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Distância</span>
+                                    <span class="font-mono text-xs font-bold text-white">94,2 km</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Duração</span>
+                                    <span class="font-mono text-xs font-bold text-white">1h 15m</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Vel. Méd</span>
+                                    <span class="font-mono text-xs font-bold text-white">75 km/h</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Gasto Est.</span>
+                                    <span class="font-mono text-xs font-bold text-amber-400">R$ 35,32</span>
+                                </div>
+                            </div>
+
+                            <button onclick="toggleTripDetails('trip-detail-2')" class="w-full pt-1 flex items-center justify-center gap-1 text-[10px] font-semibold text-blue-400 hover:text-blue-300">
+                                <span>Ver telemetria detalhada</span>
+                                <i data-lucide="chevron-down" class="w-3 h-3"></i>
+                            </button>
+
+                            <div id="trip-detail-2" class="hidden pt-2 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+                                <div class="bg-slate-900/70 p-2 rounded-lg">
+                                    <span class="text-slate-400 block text-[10px]">RPM Máximo</span>
+                                    <span class="font-mono font-bold text-white">4.850 RPM</span>
+                                </div>
+                                <div class="bg-slate-900/70 p-2 rounded-lg">
+                                    <span class="text-slate-400 block text-[10px]">Pico de Turbo</span>
+                                    <span class="font-mono font-bold text-cyan-300">+0,85 bar</span>
+                                </div>
+                                <div class="bg-slate-900/70 p-2 rounded-lg">
+                                    <span class="text-slate-400 block text-[10px]">Combustível Gasto</span>
+                                    <span class="font-mono font-bold text-white">5,74 Litros</span>
+                                </div>
+                                <div class="bg-slate-900/70 p-2 rounded-lg">
+                                    <span class="text-slate-400 block text-[10px]">Eco Score Viagem</span>
+                                    <span class="font-mono font-bold text-emerald-400">94 / 100</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Viagem 3 -->
+                        <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-2.5">
+                            <div class="flex items-start justify-between">
+                                <div>
+                                    <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Sábado • 14:05 - 14:32</span>
+                                    <h3 class="text-xs font-bold text-white mt-0.5">Trânsito Urbano Intenso</h3>
+                                </div>
+                                <span class="font-mono text-xs font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
+                                    9,8 km/L
+                                </span>
+                            </div>
+
+                            <div class="grid grid-cols-4 gap-2 pt-2 border-t border-slate-800/80 text-center">
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Distância</span>
+                                    <span class="font-mono text-xs font-bold text-white">11,2 km</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Duração</span>
+                                    <span class="font-mono text-xs font-bold text-white">27 min</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Vel. Méd</span>
+                                    <span class="font-mono text-xs font-bold text-white">25 km/h</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-400 block">Gasto Est.</span>
+                                    <span class="font-mono text-xs font-bold text-amber-400">R$ 7,02</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =============================================================== -->
+                <!-- ABA 5: CONFIGURAÇÕES (PERFIL DO VEÍCULO & CALIBRAÇÃO)           -->
+                <!-- =============================================================== -->
+                <section id="tab-config" class="hidden space-y-3.5">
+                    <div class="pt-1">
+                        <h1 class="text-base font-bold text-white">Perfil & Calibração OBD2</h1>
+                        <p class="text-[11px] text-slate-400">Parâmetros estequiométricos e taxa de leitura</p>
+                    </div>
+
+                    <!-- Perfil do Veículo -->
+                    <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-3">
+                        <h2 class="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                            <i data-lucide="car" class="w-3.5 h-3.5"></i> Dados do Motor
+                        </h2>
+
+                        <div>
+                            <label class="block text-[11px] text-slate-400 mb-1">Modelo do Veículo</label>
+                            <input id="cfg-model" type="text" value="VW Golf 1.4 TSI" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500">
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div>
+                                <label class="block text-[11px] text-slate-400 mb-1">Cilindrada (cm³)</label>
+                                <input id="cfg-cc" type="number" value="1395" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] text-slate-400 mb-1">Eficiência Vol. (%)</label>
+                                <input id="cfg-ve" type="number" value="85" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-[11px] text-slate-400 mb-1">Método de Cálculo de Fluxo de Ar</label>
+                            <select id="cfg-sensor" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500">
+                                <option value="maf" selected>Sensor MAF Direto (PID 01 10 - Alta Precisão)</option>
+                                <option value="map">Sensor MAP + IAT + RPM (Speed-Density)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Calibração de Combustível (Brasil Flex) -->
+                    <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-3">
+                        <h2 class="text-xs font-bold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
+                            <i data-lucide="fuel" class="w-3.5 h-3.5"></i> Combustível & Custo
+                        </h2>
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div>
+                                <label class="block text-[11px] text-slate-400 mb-1">Combustível Atual</label>
+                                <select id="cfg-fuel-type" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500">
+                                    <option value="Gasolina E27" selected>Gasolina E27</option>
+                                    <option value="Etanol">Etanol Hidratado</option>
+                                    <option value="Flex Auto">Flex (Auto Sonda)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] text-slate-400 mb-1">Preço do Litro (R$)</label>
+                                <input id="cfg-fuel-price" type="number" step="0.01" value="6.15" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-blue-500">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Comunicação ELM327 -->
+                    <div class="bg-auto-card border border-auto-border rounded-2xl p-3.5 space-y-2.5">
+                        <h2 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                            <i data-lucide="radio" class="w-3.5 h-3.5"></i> Taxa de Polling ELM327
+                        </h2>
+                        <div class="grid grid-cols-2 gap-2">
+                            <label class="cursor-pointer">
+                                <input type="radio" name="polling" value="10Hz" checked class="peer sr-only">
+                                <div class="p-2.5 rounded-xl border border-slate-700 bg-slate-900 peer-checked:border-emerald-500 peer-checked:bg-emerald-500/10 text-center transition">
+                                    <span class="block text-xs font-bold text-white">Rápida (10 Hz)</span>
+                                    <span class="text-[10px] text-slate-400">Adaptador v1.5 Original</span>
+                                </div>
+                            </label>
+                            <label class="cursor-pointer">
+                                <input type="radio" name="polling" value="5Hz" class="peer sr-only">
+                                <div class="p-2.5 rounded-xl border border-slate-700 bg-slate-900 peer-checked:border-emerald-500 peer-checked:bg-emerald-500/10 text-center transition">
+                                    <span class="block text-xs font-bold text-white">Normal (5 Hz)</span>
+                                    <span class="text-[10px] text-slate-400">Compatibilidade Clones</span>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+
+                    <button onclick="saveVehicleConfig()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-xs shadow-lg shadow-emerald-600/25 transition">
+                        Salvar Calibração e Recalcular
+                    </button>
+                </section>
+
+            </main>
+
+            <!-- ===================================================================== -->
+            <!-- BARRA DE NAVEGAÇÃO INFERIOR ANDROID (5 ABAS)                          -->
+            <!-- ===================================================================== -->
+            <nav class="h-16 bg-[#0B101B]/95 backdrop-blur-md border-t border-slate-800/90 px-2 flex items-center justify-around shrink-0 select-none z-20">
+                <button onclick="switchTab('painel')" data-nav="painel" class="nav-btn flex flex-col items-center justify-center w-16 py-1 rounded-xl text-blue-400 transition">
+                    <i data-lucide="gauge" class="w-5 h-5 mb-0.5"></i>
+                    <span class="text-[10px] font-bold">Painel</span>
+                </button>
+
+                <button onclick="switchTab('consumo')" data-nav="consumo" class="nav-btn flex flex-col items-center justify-center w-16 py-1 rounded-xl text-slate-500 hover:text-slate-300 transition">
+                    <i data-lucide="fuel" class="w-5 h-5 mb-0.5"></i>
+                    <span class="text-[10px] font-semibold">Consumo</span>
+                </button>
+
+                <button onclick="switchTab('diagnostico')" data-nav="diagnostico" class="nav-btn flex flex-col items-center justify-center w-16 py-1 rounded-xl text-slate-500 hover:text-slate-300 transition relative">
+                    <span id="nav-dtc-dot" class="hidden absolute top-1 right-4 w-2 h-2 rounded-full bg-red-500"></span>
+                    <i data-lucide="wrench" class="w-5 h-5 mb-0.5"></i>
+                    <span class="text-[10px] font-semibold">Diagnóstico</span>
+                </button>
+
+                <button onclick="switchTab('viagens')" data-nav="viagens" class="nav-btn flex flex-col items-center justify-center w-16 py-1 rounded-xl text-slate-500 hover:text-slate-300 transition">
+                    <i data-lucide="map-pin" class="w-5 h-5 mb-0.5"></i>
+                    <span class="text-[10px] font-semibold">Viagens</span>
+                </button>
+
+                <button onclick="switchTab('config')" data-nav="config" class="nav-btn flex flex-col items-center justify-center w-16 py-1 rounded-xl text-slate-500 hover:text-slate-300 transition">
+                    <i data-lucide="settings" class="w-5 h-5 mb-0.5"></i>
+                    <span class="text-[10px] font-semibold">Config.</span>
+                </button>
+            </nav>
+
+            <!-- Barra de Gestos Android Inferior -->
+            <div class="h-3.5 bg-[#0B101B] flex items-center justify-center shrink-0">
+                <div class="w-28 h-1 bg-slate-700 rounded-full"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- LÓGICA DE INTERATIVIDADE, TELEMETRIA E GRÁFICOS                           -->
+    <!-- ========================================================================= -->
+    <script>
+        // Inicializar ícones Lucide
+        lucide.createIcons();
+
+        // Estado global da aplicação
+        const appState = {
+            currentTab: 'painel',
+            isSimulating: false,
+            simInterval: null,
+            simTime: 0,
+            fuelType: 'Gasolina E27',
+            fuelPrice: 6.15,
+            carModel: 'VW Golf 1.4 TSI',
+            hasActiveFault: false,
+            chartInstance: null
+        };
+
+        // -------------------------------------------------------------------------
+        // 1. NAVEGAÇÃO ENTRE AS 5 ABAS
+        // -------------------------------------------------------------------------
+        function switchTab(tabName) {
+            appState.currentTab = tabName;
+
+            // Esconder todas as seções
+            const sections = ['painel', 'consumo', 'diagnostico', 'viagens', 'config'];
+            sections.forEach(sec => {
+                const el = document.getElementById(`tab-${sec}`);
+                if (el) el.classList.add('hidden');
+            });
+
+            // Mostrar seção selecionada
+            const activeSection = document.getElementById(`tab-${tabName}`);
+            if (activeSection) activeSection.classList.remove('hidden');
+
+            // Atualizar botões da barra inferior
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                const target = btn.getAttribute('data-nav');
+                if (target === tabName) {
+                    btn.classList.remove('text-slate-500');
+                    btn.classList.add('text-blue-400');
+                } else {
+                    btn.classList.remove('text-blue-400');
+                    btn.classList.add('text-slate-500');
+                }
+            });
+
+            // Renderizar gráfico se entrar na aba Consumo
+            if (tabName === 'consumo' && !appState.chartInstance) {
+                initConsumptionChart();
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // 2. SISTEMA DE NOTIFICAÇÃO TOAST INTERNO
+        // -------------------------------------------------------------------------
+        let toastTimeout;
+        function showToast(message) {
+            const toast = document.getElementById('app-toast');
+            const msgEl = document.getElementById('app-toast-msg');
+            msgEl.textContent = message;
+            toast.classList.remove('hidden');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 3000);
+        }
+
+        // -------------------------------------------------------------------------
+        // 3. SIMULAÇÃO DE CONDUÇÃO EM TEMPO REAL (CLUSTER & TELEMETRIA)
+        // -------------------------------------------------------------------------
+        const ARC_LENGTH = 418.88; // Comprimento aproximado do arco de 240° (r=100)
+
+        function updateClusterUI(rpm, speed, gear, tps, instCons, coolant, load, boost) {
+            // Atualizar arco de RPM (0 a 8000 RPM)
+            const rpmRatio = Math.min(Math.max(rpm / 8000, 0), 1);
+            const dashOffset = ARC_LENGTH * (1 - rpmRatio);
+            document.getElementById('rpm-active-arc').style.strokeDashoffset = dashOffset;
+
+            // Textos do cluster
+            document.getElementById('rpm-exact-text').textContent = Math.round(rpm).toLocaleString('pt-BR');
+            document.getElementById('speed-text').textContent = Math.round(speed);
+            document.getElementById('gear-text').textContent = gear;
+            document.getElementById('tps-text').textContent = `${Math.round(tps)}%`;
+            document.getElementById('tps-bar').setAttribute('width', Math.round(tps));
+
+            // Badge ECO acende se RPM < 2600 e TPS < 35%
+            const ecoBadge = document.getElementById('eco-badge');
+            if (rpm < 2600 && tps < 35 && speed > 15) {
+                ecoBadge.style.opacity = '1';
+            } else {
+                ecoBadge.style.opacity = '0.25';
+            }
+
+            // Cards de telemetria
+            document.getElementById('val-inst-cons').textContent = instCons.toFixed(1).replace('.', ',');
+            const consPct = Math.min(Math.max((instCons / 20) * 100, 8), 100);
+            const barCons = document.getElementById('bar-inst-cons');
+            barCons.style.width = `${consPct}%`;
+            barCons.className = `h-full rounded-full transition-all duration-200 ${instCons < 8 ? 'bg-amber-400' : 'bg-emerald-400'}`;
+
+            document.getElementById('val-coolant').textContent = Math.round(coolant);
+            document.getElementById('val-load').textContent = Math.round(load);
+            document.getElementById('bar-load').style.width = `${Math.round(load)}%`;
+
+            const boostFormatted = (boost >= 0 ? '+' : '') + boost.toFixed(1).replace('.', ',');
+            document.getElementById('val-boost').textContent = boostFormatted;
+        }
+
+        function toggleSimulation() {
+            const btn = document.getElementById('btn-simulate');
+            const text = document.getElementById('sim-text');
+
+            if (appState.isSimulating) {
+                // Parar simulação e retornar ao cruzeiro estável
+                appState.isSimulating = false;
+                clearInterval(appState.simInterval);
+                btn.classList.remove('bg-amber-600', 'hover:bg-amber-500');
+                btn.classList.add('bg-blue-600', 'hover:bg-blue-500');
+                text.textContent = 'Simular Condução';
+                updateClusterUI(2150, 82, 'D4', 24, 14.2, 92, 34, 0.6);
+                showToast('Simulação pausada • Cruzeiro estabilizado em 82 km/h');
+            } else {
+                // Iniciar ciclo dinâmico de aceleração e trocas de marcha DSG
+                appState.isSimulating = true;
+                btn.classList.remove('bg-blue-600', 'hover:bg-blue-500');
+                btn.classList.add('bg-amber-600', 'hover:bg-amber-500');
+                text.textContent = 'Parar Simulação';
+                showToast('Telemetria ao vivo ativada (10Hz ELM327)');
+
+                let speed = 55;
+                let gear = 3;
+                let accelerating = true;
+
+                appState.simInterval = setInterval(() => {
+                    appState.simTime += 0.15;
+
+                    if (accelerating) {
+                        speed += 2.4;
+                        if (speed >= 148) accelerating = false;
+                    } else {
+                        speed -= 2.1;
+                        if (speed <= 42) accelerating = true;
+                    }
+
+                    // Lógica realista de marchas DSG
+                    if (speed < 48) gear = 2;
+                    else if (speed < 75) gear = 3;
+                    else if (speed < 105) gear = 4;
+                    else if (speed < 132) gear = 5;
+                    else gear = 6;
+
+                    const gearRatios = { 2: 78, 3: 54, 4: 40, 5: 32, 6: 26 };
+                    const baseRpm = speed * gearRatios[gear];
+                    const rpm = Math.min(Math.max(baseRpm + (accelerating ? 450 : -200), 1100), 7100);
+
+                    const tps = accelerating ? 72 + Math.sin(appState.simTime * 3) * 15 : 8;
+                    const load = accelerating ? 68 + (rpm / 7500) * 25 : 18;
+                    const boost = accelerating ? 0.5 + (rpm / 7500) * 0.75 : -0.4;
+                    const coolant = 92 + Math.sin(appState.simTime * 0.4) * 3;
+
+                    // Consumo instantâneo inversamente proporcional à carga/aceleração
+                    let instCons = accelerating
+                        ? Math.max(4.8, 13.5 - (rpm / 1000) * 1.1)
+                        : Math.min(24.5, 16.0 + (speed / 25));
+
+                    // Ajuste se estiver usando Etanol (~30% menor rendimento volumétrico)
+                    if (appState.fuelType === 'Etanol') {
+                        instCons *= 0.72;
+                    }
+
+                    // Latência oscilando de forma realista
+                    const lat = 14 + Math.floor(Math.random() * 6);
+                    document.getElementById('header-latency').textContent = `Latência: ${lat}ms`;
+
+                    updateClusterUI(rpm, speed, `D${gear}`, tps, instCons, coolant, load, boost);
+                }, 150);
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // 4. GRÁFICO & ESTATÍSTICAS DE CONSUMO (ABA 2)
+        // -------------------------------------------------------------------------
+        function initConsumptionChart() {
+            const ctx = document.getElementById('consumptionChart').getContext('2d');
+            appState.chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'],
+                    datasets: [
+                        {
+                            label: 'Rodovia',
+                            data: [13.2, 14.5, 13.8, 15.6, 16.2, 14.9, 15.8],
+                            borderColor: '#10B981',
+                            backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                            borderWidth: 2.5,
+                            tension: 0.4,
+                            fill: true,
+                            pointRadius: 3,
+                            pointBackgroundColor: '#10B981'
+                        },
+                        {
+                            label: 'Urbano',
+                            data: [10.4, 11.2, 10.1, 11.8, 10.9, 12.1, 11.5],
+                            borderColor: '#3B82F6',
+                            backgroundColor: 'rgba(59, 130, 246, 0.08)',
+                            borderWidth: 2,
+                            tension: 0.4,
+                            fill: true,
+                            pointRadius: 2.5,
+                            pointBackgroundColor: '#3B82F6'
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            backgroundColor: '#1E293B',
+                            titleColor: '#F8FAFC',
+                            bodyColor: '#CBD5E1',
+                            borderColor: '#334155',
+                            borderWidth: 1,
+                            padding: 8,
+                            displayColors: true
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: { color: 'rgba(30, 41, 59, 0.5)' },
+                            ticks: { color: '#94A3B8', font: { size: 10, family: 'Inter' } }
+                        },
+                        y: {
+                            min: 8,
+                            max: 18,
+                            grid: { color: 'rgba(30, 41, 59, 0.5)' },
+                            ticks: { color: '#94A3B8', font: { size: 10, family: 'JetBrains Mono' } }
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateStatsPeriod(period) {
+            const mult = appState.fuelType === 'Etanol' ? 0.72 : 1;
+            const priceFactor = appState.fuelPrice / 6.15;
+
+            const dataMap = {
+                'hoje': { avg: 13.6 * mult, dist: 18.4, eco: '91/100 • Excelente' },
+                '7d':   { avg: 13.1 * mult, dist: 124,  eco: '89/100 • Ótimo' },
+                '30d':  { avg: 12.8 * mult, dist: 420,  eco: '88/100 • Ótimo' }
+            };
+
+            const selected = dataMap[period];
+            const liters = selected.dist / selected.avg;
+            const cost = liters * appState.fuelPrice;
+
+            document.getElementById('stat-avg').innerHTML = `${selected.avg.toFixed(1).replace('.', ',')} <span class="text-xs font-normal text-slate-400">km/L</span>`;
+            document.getElementById('stat-cost').textContent = `R$ ${cost.toFixed(2).replace('.', ',')}`;
+            document.getElementById('stat-eco').textContent = selected.eco;
+            document.getElementById('stat-dist').textContent = `${selected.dist.toString().replace('.', ',')} km`;
+        }
+
+        // -------------------------------------------------------------------------
+        // 5. DIAGNÓSTICO & CÓDIGOS DTC (ABA 3)
+        // -------------------------------------------------------------------------
+        function runFullScan() {
+            const btnText = document.getElementById('btn-scan-text');
+            const spinner = document.getElementById('scan-spinner');
+            const statusMain = document.getElementById('health-status-main');
+            const statusSub = document.getElementById('health-status-sub');
+
+            btnText.textContent = 'Escaneando ECU, TCU, ABS...';
+            spinner.classList.remove('hidden');
+            statusMain.textContent = '...';
+            statusSub.textContent = 'Lendo PIDs Mode 03';
+
+            setTimeout(() => {
+                spinner.classList.add('hidden');
+                btnText.textContent = 'Nova Varredura Completa';
+                const now = new Date();
+                const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                document.getElementById('last-scan-time').textContent = `Último scan: Hoje, ${timeStr} • 4 módulos verificados`;
+
+                if (appState.hasActiveFault) {
+                    statusMain.textContent = 'ALERTA';
+                    statusSub.textContent = '1 Falha Ativa (P0171)';
+                } else {
+                    statusMain.textContent = 'OK';
+                    statusSub.textContent = 'Nenhum Erro Ativo';
+                }
+                showToast('Varredura completa finalizada nos 4 módulos.');
+            }, 1300);
+        }
+
+        function simulateFaultToggle() {
+            appState.hasActiveFault = !appState.hasActiveFault;
+            const ring = document.getElementById('health-ring');
+            const statusMain = document.getElementById('health-status-main');
+            const statusSub = document.getElementById('health-status-sub');
+            const ecuStatus = document.getElementById('mod-ecu-status');
+            const dtcList = document.getElementById('dtc-list');
+            const navDot = document.getElementById('nav-dtc-dot');
+
+            if (appState.hasActiveFault) {
+                ring.className = 'relative w-36 h-36 rounded-full border-4 border-red-500/40 bg-red-500/10 shadow-[0_0_30px_rgba(239,68,68,0.25)] flex flex-col items-center justify-center text-center p-3 transition-all';
+                statusMain.className = 'text-xl font-extrabold text-red-400 my-0.5';
+                statusMain.textContent = '1 FALHA';
+                statusSub.textContent = 'Luz MIL Ativa • ECU';
+                ecuStatus.className = 'text-[10px] text-red-400 font-bold mt-1';
+                ecuStatus.textContent = 'ERRO • P0171 (Mistura Pobre)';
+                navDot.classList.remove('hidden');
+
+                const activeFaultHTML = `
+                    <div id="active-dtc-item" class="border border-red-500/40 rounded-xl bg-red-950/30 overflow-hidden">
+                        <button onclick="toggleDtcDetails('dtc-active')" class="w-full p-2.5 flex items-center justify-between text-left">
+                            <div class="min-w-0 pr-2">
+                                <span class="font-mono text-xs font-bold text-red-400">P0171</span>
+                                <span class="text-xs text-white font-semibold"> - Sistema Muito Pobre (Banco 1)</span>
+                                <span class="block text-[10px] text-red-300 mt-0.5">Status: ATIVO (Luz da Injeção Acesa)</span>
+                            </div>
+                            <i data-lucide="chevron-down" class="w-4 h-4 text-red-400 shrink-0"></i>
+                        </button>
+                        <div id="dtc-active" class="px-3 pb-3 pt-1 border-t border-red-500/20 text-[11px] text-slate-300 space-y-1">
+                            <p><strong class="text-white">Causa Provável:</strong> Entrada de ar falso após o sensor MAF, baixa pressão na linha de combustível ou bico injetor obstruído.</p>
+                        </div>
+                    </div>
+                `;
+                dtcList.insertAdjacentHTML('afterbegin', activeFaultHTML);
+                document.getElementById('dtc-count-badge').textContent = '2 registros';
+                lucide.createIcons();
+                showToast('Falha simulada recebida da ECU: P0171');
+            } else {
+                resetDtcVisuals();
+                showToast('Simulação de falha desativada.');
+            }
+        }
+
+        function resetDtcVisuals() {
+            appState.hasActiveFault = false;
+            const ring = document.getElementById('health-ring');
+            const statusMain = document.getElementById('health-status-main');
+            const statusSub = document.getElementById('health-status-sub');
+            const ecuStatus = document.getElementById('mod-ecu-status');
+            const activeItem = document.getElementById('active-dtc-item');
+            if (activeItem) activeItem.remove();
+
+            ring.className = 'relative w-36 h-36 rounded-full border-4 border-emerald-500/30 bg-emerald-500/5 shadow-[0_0_30px_rgba(16,185,129,0.2)] flex flex-col items-center justify-center text-center p-3 transition-all';
+            statusMain.className = 'text-2xl font-extrabold text-emerald-400 my-0.5';
+            statusMain.textContent = 'OK';
+            statusSub.textContent = 'Nenhum Erro Ativo';
+            ecuStatus.className = 'text-[10px] text-emerald-400 font-medium mt-1';
+            ecuStatus.textContent = 'OK • Sem códigos de falha';
+            document.getElementById('nav-dtc-dot').classList.add('hidden');
+            document.getElementById('dtc-count-badge').textContent = '1 registro';
+        }
+
+        function toggleDtcDetails(id) {
+            const el = document.getElementById(id);
+            if (el) el.classList.toggle('hidden');
+        }
+
+        function openClearModal() {
+            document.getElementById('clear-dtc-modal').classList.remove('hidden');
+        }
+
+        function closeClearModal() {
+            document.getElementById('clear-dtc-modal').classList.add('hidden');
+        }
+
+        function confirmClearDTC() {
+            closeClearModal();
+            resetDtcVisuals();
+            document.getElementById('dtc-list').innerHTML = `
+                <div class="p-3 text-center text-[11px] text-slate-400 border border-slate-800 rounded-xl bg-slate-900/40">
+                    Nenhum código DTC armazenado na memória da ECU.
+                </div>
+            `;
+            document.getElementById('dtc-count-badge').textContent = '0 registros';
+            showToast('Comando Mode 04 enviado: Códigos apagados com sucesso!');
+        }
+
+        // -------------------------------------------------------------------------
+        // 6. VIAGENS & CONFIGURAÇÕES (ABAS 4 E 5)
+        // -------------------------------------------------------------------------
+        function toggleTripDetails(id) {
+            const el = document.getElementById(id);
+            if (el) el.classList.toggle('hidden');
+        }
+
+        function exportTripsCSV() {
+            showToast('Arquivo "DriveScan_Telemetria_2026.csv" exportado!');
+        }
+
+        function saveVehicleConfig() {
+            const model = document.getElementById('cfg-model').value || 'Veículo OBD2';
+            const fuelType = document.getElementById('cfg-fuel-type').value;
+            const fuelPrice = parseFloat(document.getElementById('cfg-fuel-price').value) || 6.15;
+
+            appState.carModel = model;
+            appState.fuelType = fuelType;
+            appState.fuelPrice = fuelPrice;
+
+            // Atualizar cabeçalho do painel e badge de combustível
+            document.getElementById('header-car-model').textContent = model;
+            document.getElementById('badge-fuel-type').textContent = `• ${fuelType}`;
+
+            // Atualizar dados da aba Consumo conforme combustível selecionado
+            const period = document.getElementById('period-selector').value;
+            updateStatsPeriod(period);
+
+            const avgForCalc = fuelType === 'Etanol' ? 9.2 : 12.8;
+            const costPerKm = fuelPrice / avgForCalc;
+            document.getElementById('cost-per-km-badge').textContent = `R$ ${costPerKm.toFixed(2).replace('.', ',')}/km`;
+            document.getElementById('summary-fuel-price').textContent = `R$ ${fuelPrice.toFixed(2).replace('.', ',')}/L`;
+
+            if (fuelType === 'Etanol') {
+                document.getElementById('flex-ratio-text').textContent = 'Etanol Hidratado (96%) vs Gasolina (4%)';
+                document.getElementById('flex-gas-bar').style.width = '4%';
+                document.getElementById('flex-eth-bar').style.width = '96%';
+                document.getElementById('afr-val').textContent = '9.0:1';
+            } else if (fuelType === 'Gasolina E27') {
+                document.getElementById('flex-ratio-text').textContent = 'Gasolina E27 (92%) vs Etanol Residual (8%)';
+                document.getElementById('flex-gas-bar').style.width = '92%';
+                document.getElementById('flex-eth-bar').style.width = '8%';
+                document.getElementById('afr-val').textContent = '13.2:1';
+            } else {
+                document.getElementById('flex-ratio-text').textContent = 'Mistura Flex Detectada (68% Gas / 32% Eta)';
+                document.getElementById('flex-gas-bar').style.width = '68%';
+                document.getElementById('flex-eth-bar').style.width = '32%';
+                document.getElementById('afr-val').textContent = '11.8:1';
+            }
+
+            showToast('Perfil calibrado! Fórmulas AFR e custos atualizados.');
+            switchTab('painel');
+        }
+    </script>
+</body>
+</html>

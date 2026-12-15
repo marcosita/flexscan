@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">FlexScan</string>
+    <string name="nav_dashboard">Painel</string>
+    <string name="nav_consumption">Consumo</string>
+    <string name="nav_diagnostics">Diagnóstico</string>
+    <string name="nav_trips">Viagens</string>
+    <string name="nav_settings">Config.</string>
+</resources>
+
