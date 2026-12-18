@@ -1,6 +1,7 @@
 package br.com.isol.flexscan
 
 import android.Manifest
+import android.app.Activity
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -9,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -65,19 +68,21 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import br.com.isol.flexscan.domain.model.ConnectionState
 import br.com.isol.flexscan.domain.model.DtcSeverity
-import br.com.isol.flexscan.ui.screens.ConsumptionScreen
 import br.com.isol.flexscan.ui.screens.DashboardScreen
 import br.com.isol.flexscan.ui.screens.DiagnosticsScreen
+import br.com.isol.flexscan.ui.screens.GpsUiStatus
 import br.com.isol.flexscan.ui.screens.SettingsScreen
+import br.com.isol.flexscan.ui.screens.SettingsSection
 import br.com.isol.flexscan.ui.screens.TripsScreen
 import br.com.isol.flexscan.ui.theme.AutoBackground
 import br.com.isol.flexscan.ui.theme.AutoSurface
@@ -91,16 +96,14 @@ import br.com.isol.flexscan.ui.viewmodel.MainViewModel
 
 enum class FlexScanTab(val label: String, val icon: ImageVector) {
     PAINEL("Painel", Icons.Rounded.Speed),
-    CONSUMO("Consumo", Icons.Rounded.LocalGasStation),
-    DIAGNOSTICO("Diagnóst.", Icons.Rounded.Build),
     VIAGENS("Viagens", Icons.Rounded.Route),
-    CONFIG("Config.", Icons.Rounded.Settings)
+    DIAGNOSTICO("Diagnóstico", Icons.Rounded.Build),
+    AJUSTES("Ajustes", Icons.Rounded.Settings)
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge()
         val app = application as FlexScanApplication
 
@@ -114,146 +117,55 @@ class MainActivity : ComponentActivity() {
                 var showSplash by rememberSaveable { mutableStateOf(true) }
 
                 LaunchedEffect(Unit) {
-                    delay(1450L)
+                    kotlinx.coroutines.delay(450L)
                     showSplash = false
                 }
 
-                Crossfade(targetState = showSplash, label = "splashCrossfade") { isSplash ->
-                    if (isSplash) {
-                        FlexScanSplashScreen()
-                    } else {
-                        FlexScanRoot(viewModel = viewModel)
+                if (showSplash) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(FlexScanTheme.colors.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "FlexScan",
+                                color = FlexScanTheme.colors.textPrimary,
+                                fontSize = 32.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "by Hostwind Brasil",
+                                color = FlexScanTheme.colors.textSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
+                } else {
+                    FlexScanRoot(viewModel = viewModel)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun FlexScanSplashScreen() {
-    val alphaAnim = remember { Animatable(0f) }
-    val scaleAnim = remember { Animatable(0.86f) }
-
-    LaunchedEffect(Unit) {
-        launch { alphaAnim.animateTo(1f, animationSpec = tween(550)) }
-        launch { scaleAnim.animateTo(1f, animationSpec = tween(600)) }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AutoBackground),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .alpha(alphaAnim.value)
-                .scale(scaleAnim.value)
-                .padding(24.dp)
-        ) {
-            // Logotipo vetorial automotivo FlexScan
-            Box(
-                modifier = Modifier.size(116.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val stroke = 10.dp.toPx()
-                    val diameter = size.minDimension - stroke
-                    val topLeft = Offset(stroke / 2f, stroke / 2f)
-                    val arcSize = Size(diameter, diameter)
-
-                    drawCircle(
-                        color = AutoSurface,
-                        radius = size.minDimension / 2f
-                    )
-
-                    drawArc(
-                        brush = Brush.sweepGradient(listOf(EmeraldPrimary, CyanAccent)),
-                        startAngle = 140f,
-                        sweepAngle = 260f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = stroke, cap = StrokeCap.Round)
-                    )
-
-                    // Ponteiro estilizado
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val needle = Path().apply {
-                        moveTo(cx - 5.dp.toPx(), cy + 6.dp.toPx())
-                        lineTo(cx + 26.dp.toPx(), cy - 22.dp.toPx())
-                        lineTo(cx + 4.dp.toPx(), cy + 10.dp.toPx())
-                        close()
-                    }
-                    drawPath(path = needle, color = CyanAccent)
-                    drawCircle(color = EmeraldPrimary, radius = 6.dp.toPx(), center = Offset(cx, cy))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Flex",
-                    color = TextPrimary,
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "Scan",
-                    color = EmeraldPrimary,
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    color = CyanAccent.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f))
-                ) {
-                    Text(
-                        text = "OBD2",
-                        color = CyanAccent,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Telemetria & Diagnóstico Automotivo",
-                color = br.com.isol.flexscan.ui.theme.TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-            Text(
-                text = "v${BuildConfig.VERSION_NAME} • Build ${BuildConfig.VERSION_CODE}",
-                color = TextMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp
-            )
         }
     }
 }
 
 @Composable
 private fun FlexScanRoot(viewModel: MainViewModel) {
+    val colors = FlexScanTheme.colors
     val tabs = FlexScanTab.entries
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    var settingsSection by remember { mutableStateOf(SettingsSection.HOME) }
 
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    val liveSamples by viewModel.liveConsumptionSamples.collectAsStateWithLifecycle()
     val connectionStatus by viewModel.connectionStatus.collectAsStateWithLifecycle()
+    val presentation by viewModel.dashboardPresentation.collectAsStateWithLifecycle()
+    val diagnosticStatus by viewModel.diagnosticStatus.collectAsStateWithLifecycle()
     val vehicleProfile by viewModel.vehicleProfile.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val dashboardTemplates by viewModel.dashboardTemplates.collectAsStateWithLifecycle()
@@ -265,9 +177,7 @@ private fun FlexScanRoot(viewModel: MainViewModel) {
     val gpsTrackingEnabled by viewModel.gpsTrackingEnabled.collectAsStateWithLifecycle()
     val isGpsTracking by viewModel.isGpsTracking.collectAsStateWithLifecycle()
     val currentLocation by viewModel.currentLocation.collectAsStateWithLifecycle()
-    val liveRoutePoints by viewModel.liveRoutePoints.collectAsStateWithLifecycle()
     val dtcs by viewModel.dtcs.collectAsStateWithLifecycle()
-    val moduleStatuses by viewModel.moduleStatuses.collectAsStateWithLifecycle()
     val isScanningDtcs by viewModel.isScanningDtcs.collectAsStateWithLifecycle()
     val lastScanTimestamp by viewModel.lastScanTimestamp.collectAsStateWithLifecycle()
     val pairedDevices by viewModel.pairedDevices.collectAsStateWithLifecycle()
@@ -275,24 +185,72 @@ private fun FlexScanRoot(viewModel: MainViewModel) {
     val isScanningBluetooth by viewModel.isScanningBluetooth.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
-    val permissionLauncher = rememberLauncherForActivityResult(
+    val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshPairedDevices()
         viewModel.tryAutoConnect()
     }
 
+    val gpsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted.values.any { it }) {
+            viewModel.toggleGpsTracking(true)
+        }
+    }
+
     val requestBluetoothPermissions = {
         val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             arrayOf(
                 Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.BLUETOOTH_SCAN,
-                Manifest.permission.ACCESS_FINE_LOCATION
+                Manifest.permission.BLUETOOTH_SCAN
             )
         } else {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
-        permissionLauncher.launch(permissions)
+        btPermissionLauncher.launch(permissions)
+    }
+
+    val requestLocationPermissions = {
+        gpsPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
+
+    val isConnected = connectionStatus.state == ConnectionState.CONNECTED ||
+        connectionStatus.state == ConnectionState.SIMULATOR
+    val isDriving = telemetry.speedKmh > 10
+    val activity = LocalContext.current as? Activity
+
+    val gpsUiStatus = when {
+        !gpsTrackingEnabled -> GpsUiStatus.DISABLED
+        !isGpsTracking -> GpsUiStatus.WAITING_SIGNAL
+        currentLocation != null -> GpsUiStatus.RECORDING
+        else -> GpsUiStatus.WAITING_SIGNAL
+    }
+
+    val openAdapterSetup: () -> Unit = {
+        if (connectionStatus.state == ConnectionState.ERROR) {
+            viewModel.tryAutoConnect()
+        } else {
+            settingsSection = SettingsSection.ADAPTER
+            coroutineScope.launch {
+                pagerState.scrollToPage(FlexScanTab.AJUSTES.ordinal)
+            }
+        }
+    }
+
+    DisposableEffect(isConnected, activity) {
+        if (isConnected) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose { }
     }
 
     LaunchedEffect(toastMessage) {
@@ -301,33 +259,40 @@ private fun FlexScanRoot(viewModel: MainViewModel) {
         viewModel.clearToast()
     }
 
-    val hasActiveDtc = dtcs.any { it.severity == DtcSeverity.ACTIVE }
+    val activeDtcCount = dtcs.count { it.severity == DtcSeverity.ACTIVE }
 
     Scaffold(
-        containerColor = AutoBackground,
+        containerColor = colors.background,
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
                     snackbarData = data,
-                    containerColor = AutoSurface,
-                    contentColor = TextPrimary
+                    containerColor = colors.surface,
+                    contentColor = colors.textPrimary
                 )
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = AutoSurface) {
+            NavigationBar(containerColor = colors.surface) {
                 tabs.forEachIndexed { index, tab ->
                     val selected = pagerState.currentPage == index
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
+                            if (tab == FlexScanTab.AJUSTES) {
+                                settingsSection = SettingsSection.HOME
+                            }
                             coroutineScope.launch {
-                                pagerState.animateScrollToPage(index)
+                                pagerState.scrollToPage(index)
                             }
                         },
                         icon = {
-                            if (tab == FlexScanTab.DIAGNOSTICO && hasActiveDtc) {
-                                BadgedBox(badge = { Badge(containerColor = RedDanger) }) {
+                            if (tab == FlexScanTab.DIAGNOSTICO && activeDtcCount > 0) {
+                                BadgedBox(badge = {
+                                    Badge(containerColor = colors.critical) {
+                                        Text("$activeDtcCount", fontSize = 11.sp, color = colors.onPrimary)
+                                    }
+                                }) {
                                     Icon(tab.icon, contentDescription = tab.label)
                                 }
                             } else {
@@ -343,11 +308,11 @@ private fun FlexScanRoot(viewModel: MainViewModel) {
                             )
                         },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = CyanAccent,
-                            selectedTextColor = CyanAccent,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted,
-                            indicatorColor = EmeraldPrimary.copy(alpha = 0.16f)
+                            selectedIconColor = colors.primary,
+                            selectedTextColor = colors.primary,
+                            unselectedIconColor = colors.textSecondary,
+                            unselectedTextColor = colors.textSecondary,
+                            indicatorColor = colors.primary.copy(alpha = 0.14f)
                         )
                     )
                 }
@@ -356,6 +321,7 @@ private fun FlexScanRoot(viewModel: MainViewModel) {
     ) { innerPadding ->
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = false,
             beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxSize()
@@ -365,49 +331,69 @@ private fun FlexScanRoot(viewModel: MainViewModel) {
                 FlexScanTab.PAINEL -> DashboardScreen(
                     telemetry = telemetry,
                     connectionStatus = connectionStatus,
+                    presentation = presentation,
                     vehicleProfile = vehicleProfile,
                     templates = dashboardTemplates,
                     activeTemplate = activeTemplate,
                     onSelectTemplate = viewModel::selectDashboardTemplate,
                     onSaveTemplate = viewModel::saveDashboardTemplate,
-                    onDeleteTemplate = viewModel::deleteDashboardTemplate
+                    onDeleteTemplate = viewModel::deleteDashboardTemplate,
+                    onClickConnectionBar = openAdapterSetup,
+                    onStopDemo = viewModel::stopDemoMode,
+                    onDrivingBlockedAction = {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("Pare o veículo para ajustar os painéis.")
+                        }
+                    }
                 )
-                FlexScanTab.CONSUMO -> ConsumptionScreen(
+                FlexScanTab.VIAGENS -> TripsScreen(
+                    trips = trips,
                     summary = consumptionSummary,
                     telemetry = telemetry,
+                    liveSamples = liveSamples,
+                    connectionStatus = connectionStatus,
                     vehicleProfile = vehicleProfile,
+                    gpsUiStatus = gpsUiStatus,
+                    onSelectPeriod = viewModel::selectPeriod,
+                    onConnectAdapterClick = openAdapterSetup,
+                    onDeleteTrip = { trip ->
+                        viewModel.deleteTrip(trip)
+                        coroutineScope.launch {
+                            val res = snackbarHostState.showSnackbar(
+                                message = "Viagem removida.",
+                                actionLabel = "Desfazer"
+                            )
+                            if (res == SnackbarResult.ActionPerformed) {
+                                viewModel.restoreTrip(trip)
+                            }
+                        }
+                    }
+                )
+                FlexScanTab.DIAGNOSTICO -> DiagnosticsScreen(
+                    dtcs = dtcs,
+                    diagnosticStatus = diagnosticStatus,
+                    connectionUiState = presentation.connectionUiState,
+                    bannerText = presentation.bannerText,
+                    isScanning = isScanningDtcs,
+                    isConnected = connectionStatus.state == ConnectionState.CONNECTED,
+                    isDriving = isDriving,
+                    lastScanTimestamp = lastScanTimestamp,
+                    onClickConnectionBar = openAdapterSetup,
+                    onRunScan = viewModel::runFullDtcScan
+                )
+                FlexScanTab.AJUSTES -> SettingsScreen(
+                    vehicleProfile = vehicleProfile,
+                    themeMode = themeMode,
+                    connectionStatus = connectionStatus,
+                    isDriving = isDriving,
+                    pairedDevices = pairedDevices,
+                    discoveredDevices = discoveredDevices,
+                    isScanningBluetooth = isScanningBluetooth,
                     savedPlaces = savedPlaces,
                     selectedDestination = selectedDestination,
                     gpsTrackingEnabled = gpsTrackingEnabled,
                     isGpsTracking = isGpsTracking,
-                    currentLocation = currentLocation,
-                    liveRoutePoints = liveRoutePoints,
-                    onSelectPeriod = viewModel::selectPeriod,
-                    onSelectCalcMode = viewModel::setConsumptionCalcMode,
-                    onSelectFuelType = viewModel::setFuelType,
-                    onChangeFlexRatio = viewModel::setFlexEthanolRatio,
-                    onToggleGpsTracking = viewModel::toggleGpsTracking,
-                    onSelectDestination = viewModel::selectDestination,
-                    onAddPlaceFromCurrentGps = viewModel::savePlaceFromCurrentLocation,
-                    onAddPlaceFromAddress = viewModel::savePlaceFromAddress,
-                    onDeletePlace = viewModel::deleteSavedPlace
-                )
-                FlexScanTab.DIAGNOSTICO -> DiagnosticsScreen(
-                    dtcs = dtcs,
-                    moduleStatuses = moduleStatuses,
-                    isScanning = isScanningDtcs,
-                    lastScanTimestamp = lastScanTimestamp,
-                    onRunScan = viewModel::runFullDtcScan,
-                    onClearDtcs = viewModel::clearAllDtcs
-                )
-                FlexScanTab.VIAGENS -> TripsScreen(trips = trips)
-                FlexScanTab.CONFIG -> SettingsScreen(
-                    vehicleProfile = vehicleProfile,
-                    themeMode = themeMode,
-                    connectionStatus = connectionStatus,
-                    pairedDevices = pairedDevices,
-                    discoveredDevices = discoveredDevices,
-                    isScanningBluetooth = isScanningBluetooth,
+                    initialSection = settingsSection,
                     onSelectThemeMode = viewModel::setThemeMode,
                     onRequestBluetoothPermissions = requestBluetoothPermissions,
                     onRefreshDevices = viewModel::refreshPairedDevices,
@@ -415,6 +401,18 @@ private fun FlexScanRoot(viewModel: MainViewModel) {
                     onStopBluetoothScan = viewModel::stopBluetoothScan,
                     onConnectAdapter = viewModel::pairAndConnectAdapter,
                     onDisconnectAdapter = viewModel::disconnectAdapter,
+                    onStartDemo = viewModel::startDemoMode,
+                    onStopDemo = viewModel::stopDemoMode,
+                    onSelectCalcMode = viewModel::setConsumptionCalcMode,
+                    onChangeFlexRatio = viewModel::setFlexEthanolRatio,
+                    onToggleGpsTracking = { enabled ->
+                        if (enabled) requestLocationPermissions()
+                        viewModel.toggleGpsTracking(enabled)
+                    },
+                    onSelectDestination = viewModel::selectDestination,
+                    onAddPlaceFromCurrentGps = viewModel::savePlaceFromCurrentLocation,
+                    onAddPlaceFromAddress = viewModel::savePlaceFromAddress,
+                    onDeletePlace = viewModel::deleteSavedPlace,
                     onSaveProfile = viewModel::saveVehicleSettings
                 )
             }

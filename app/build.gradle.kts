@@ -19,6 +19,10 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    base {
+        archivesName.set("flexscan-v${defaultConfig.versionName}")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

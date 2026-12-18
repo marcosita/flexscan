@@ -13,7 +13,9 @@ import br.com.isol.flexscan.data.obd.Elm327BluetoothManager
 import br.com.isol.flexscan.data.obd.ObdSimulatorEngine
 import br.com.isol.flexscan.domain.model.ConnectionState
 import br.com.isol.flexscan.domain.model.ConnectionStatus
+import br.com.isol.flexscan.domain.model.ConsumptionCalcMode
 import br.com.isol.flexscan.domain.model.ConsumptionCalculator
+import br.com.isol.flexscan.domain.model.ConsumptionSample
 import br.com.isol.flexscan.domain.model.DashboardTemplate
 import br.com.isol.flexscan.domain.model.DtcInfo
 import br.com.isol.flexscan.domain.model.DtcSeverity
@@ -66,6 +68,13 @@ class FlexScanRepository(
     private val _selectedDestination = MutableStateFlow<SavedPlaceEntity?>(null)
     val selectedDestination: StateFlow<SavedPlaceEntity?> = _selectedDestination.asStateFlow()
 
+    private val _mafFallbackNotice = MutableStateFlow<String?>(null)
+    val mafFallbackNotice: StateFlow<String?> = _mafFallbackNotice.asStateFlow()
+
+    fun clearMafFallbackNotice() {
+        _mafFallbackNotice.value = null
+    }
+
     val vehicleProfile: StateFlow<VehicleProfile> = vehiclePreferences.profile
     val themeMode: StateFlow<AppThemeMode> = vehiclePreferences.themeMode
     val dashboardTemplates: StateFlow<List<DashboardTemplate>> = vehiclePreferences.templates
@@ -85,8 +94,30 @@ class FlexScanRepository(
         bluetoothManager.discoveredDevices
     val isScanningBluetooth: StateFlow<Boolean> = bluetoothManager.isScanningBluetooth
 
-    val connectionStatus: StateFlow<ConnectionStatus> = bluetoothManager.connectionStatus
-    val telemetry: StateFlow<TelemetryData> = bluetoothManager.telemetry
+    val connectionStatus: StateFlow<ConnectionStatus> = combine(
+        bluetoothManager.connectionStatus,
+        simulatorEngine.isRunning,
+        simulatorEngine.connectionStatus
+    ) { btStatus, simRunning, simStatus ->
+        if (simRunning) simStatus else btStatus
+    }.stateIn(
+        scope = repoScope,
+        started = SharingStarted.Eagerly,
+        initialValue = ConnectionStatus()
+    )
+
+    val telemetry: StateFlow<TelemetryData> = combine(
+        bluetoothManager.telemetry,
+        simulatorEngine.isRunning,
+        simulatorEngine.telemetry
+    ) { btTel, simRunning, simTel ->
+        if (simRunning) simTel else btTel
+    }.stateIn(
+        scope = repoScope,
+        started = SharingStarted.Eagerly,
+        initialValue = TelemetryData()
+    )
+    val liveConsumptionSamples: StateFlow<List<ConsumptionSample>> = bluetoothManager.consumptionSamples
 
     val trips: Flow<List<TripEntity>> = tripDao.observeAllTrips()
     val savedPlaces: Flow<List<SavedPlaceEntity>> = savedPlaceDao.observeAllPlaces()
@@ -98,6 +129,15 @@ class FlexScanRepository(
     init {
         bluetoothManager.setOnSessionEndedListener { snapshot, sessionStartMs ->
             saveRealTrip(snapshot, sessionStartMs)
+        }
+        bluetoothManager.setOnMafUnsupportedListener {
+            val current = vehicleProfile.value
+            if (current.consumptionCalcMode == ConsumptionCalcMode.MAF) {
+                vehiclePreferences.updateProfile(
+                    current.copy(consumptionCalcMode = ConsumptionCalcMode.MAP_SPEED_DENSITY)
+                )
+                _mafFallbackNotice.value = "Sensor MAF indisponível neste veículo — cálculo alterado para Speed-Density (MAP)."
+            }
         }
         startAutoReconnectLoop()
     }
@@ -163,31 +203,36 @@ class FlexScanRepository(
         autoReconnectJob?.cancel()
         autoReconnectJob = repoScope.launch {
             delay(1800L)
+            var backoffMs = 4000L
             while (isActive) {
-                if (!manualDisconnect && _autoReconnectEnabled.value) {
+                if (!manualDisconnect && _autoReconnectEnabled.value && !simulatorEngine.isRunning.value) {
                     val addr = vehicleProfile.value.selectedAdapterAddress
                     val name = vehicleProfile.value.selectedAdapterName ?: "ELM327 OBD2"
-                    val state = connectionStatus.value.state
+                    val state = bluetoothManager.connectionStatus.value.state
                     if (addr != null &&
                         (state == ConnectionState.DISCONNECTED || state == ConnectionState.ERROR) &&
                         bluetoothManager.hasBluetoothConnectPermission()
                     ) {
-                        bluetoothManager.connect(
+                        val ok = bluetoothManager.connect(
                             deviceAddress = addr,
                             deviceName = name,
                             scope = repoScope,
                             profileProvider = { vehicleProfile.value },
                             activeTemplateProvider = { activeTemplate.value }
                         )
-                        if (connectionStatus.value.state == ConnectionState.CONNECTED &&
-                            _gpsTrackingEnabled.value &&
-                            gpsTracker.hasLocationPermission()
-                        ) {
-                            gpsTracker.startTracking(resetRoute = true)
+                        if (ok) {
+                            backoffMs = 4000L
+                            if (_gpsTrackingEnabled.value && gpsTracker.hasLocationPermission()) {
+                                gpsTracker.startTracking(resetRoute = true)
+                            }
+                        } else {
+                            backoffMs = (backoffMs + 2000L).coerceAtMost(10000L)
                         }
+                    } else {
+                        backoffMs = 4000L
                     }
                 }
-                delay(6000L)
+                delay(backoffMs)
             }
         }
     }
@@ -224,13 +269,26 @@ class FlexScanRepository(
 
     fun disconnectAdapter() {
         manualDisconnect = true
+        simulatorEngine.stop()
         val snapshot = telemetry.value
+        val startMs = bluetoothManager.currentSessionStartMs.takeIf { it > 0L }
+            ?: (System.currentTimeMillis() - 60_000L)
         if (snapshot.tripDistanceKm >= 0.05f || snapshot.tripLitersUsed >= 0.01f) {
-            saveRealTrip(snapshot, System.currentTimeMillis() - 60_000L)
+            saveRealTrip(snapshot, startMs)
         } else {
             gpsTracker.stopTracking()
         }
         bluetoothManager.disconnect()
+    }
+
+    fun startDemoMode() {
+        manualDisconnect = true
+        bluetoothManager.disconnect()
+        simulatorEngine.start(repoScope) { vehicleProfile.value }
+    }
+
+    fun stopDemoMode() {
+        simulatorEngine.stop()
     }
 
     fun setGpsTrackingEnabled(enabled: Boolean) {
@@ -288,6 +346,14 @@ class FlexScanRepository(
         savedPlaceDao.deletePlace(id)
     }
 
+    suspend fun deleteTrip(id: Long) {
+        tripDao.deleteTrip(id)
+    }
+
+    suspend fun restoreTrip(trip: TripEntity) {
+        tripDao.insertTrip(trip)
+    }
+
     fun updateVehicleProfile(profile: VehicleProfile) {
         vehiclePreferences.updateProfile(profile)
     }
@@ -296,30 +362,34 @@ class FlexScanRepository(
      * Executa leitura real Mode 03 e Mode 07 via ELM327.
      * Retorna null se o adaptador não estiver conectado.
      */
-    suspend fun scanDtcs(): List<DtcInfo>? {
+    suspend fun scanDtcsWithOutcome(): Elm327BluetoothManager.DtcScanOutcome? {
         if (connectionStatus.value.state != ConnectionState.CONNECTED) {
             return null
         }
 
-        val found = bluetoothManager.scanDtcs()
-        val now = System.currentTimeMillis()
-        dtcDao.clearAll()
-        if (found.isNotEmpty()) {
-            dtcDao.insertAll(
-                found.map {
-                    DtcEntity(
-                        code = it.code,
-                        title = it.title,
-                        description = it.description,
-                        probableCause = it.probableCause,
-                        severity = it.severity.name,
-                        detectedAtMs = now
-                    )
-                }
-            )
+        val outcome = bluetoothManager.scanDtcsWithOutcome()
+        if (!outcome.hasError) {
+            val now = System.currentTimeMillis()
+            dtcDao.clearAll()
+            if (outcome.dtcs.isNotEmpty()) {
+                dtcDao.insertAll(
+                    outcome.dtcs.map {
+                        DtcEntity(
+                            code = it.code,
+                            title = it.title,
+                            description = it.description,
+                            probableCause = it.probableCause,
+                            severity = it.severity.name,
+                            detectedAtMs = now
+                        )
+                    }
+                )
+            }
         }
-        return found
+        return outcome
     }
+
+    suspend fun scanDtcs(): List<DtcInfo>? = scanDtcsWithOutcome()?.dtcs
 
     suspend fun clearDtcs(): Boolean {
         if (connectionStatus.value.state != ConnectionState.CONNECTED) {
@@ -346,6 +416,7 @@ class FlexScanRepository(
         val routePoints = gpsTracker.routePoints.value
         gpsTracker.clearRoute()
         val routeJson = RoutePoint.listToJson(routePoints)
+        val samplesJson = ConsumptionSample.listToJson(bluetoothManager.consumptionSamples.value)
 
         repoScope.launch {
             val places = savedPlaces.first()
@@ -381,7 +452,8 @@ class FlexScanRepository(
                     routeType = if (avgSpeed > 65.0) "Rodovia" else if (avgSpeed > 38.0) "Misto" else "Urbano",
                     originName = originName,
                     destinationName = destName,
-                    routePointsJson = routeJson
+                    routePointsJson = routeJson,
+                    consumptionSamplesJson = samplesJson
                 )
             )
         }

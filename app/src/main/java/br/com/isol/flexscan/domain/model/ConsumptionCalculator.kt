@@ -86,12 +86,35 @@ object ConsumptionCalculator {
     }
 
     /**
-     * Retorna consumo instantâneo em km/L quando o veículo está em movimento (> 3 km/h),
-     * ou 0f quando parado (a UI exibe L/h neste caso).
+     * Retorna consumo instantâneo em km/L quando o veículo está em movimento (> 5 km/h),
+     * ou 0f quando parado / em marcha lenta (a UI exibe "—" em km/L e L/h como principal).
      */
     fun calculateInstantKmPerLiter(speedKmh: Int, litersPerHour: Float): Float {
-        if (speedKmh <= 3 || litersPerHour <= 0.05f) return 0f
+        if (speedKmh <= 5 || litersPerHour <= 0.05f) return 0f
         return (speedKmh.toFloat() / litersPerHour).coerceIn(1f, 45f)
+    }
+
+    /**
+     * Média móvel em janela de tempo (~3s) para suavizar o km/L instantâneo
+     * sem oscilar por ruído de leitura do ELM327.
+     */
+    class MovingAverageFilter(private val windowMs: Long = 3000L) {
+        private val samples = ArrayDeque<Pair<Long, Float>>()
+
+        fun addAndSmooth(value: Float, timestampMs: Long = System.currentTimeMillis()): Float {
+            if (value <= 0f) {
+                samples.clear()
+                return 0f
+            }
+            samples.addLast(timestampMs to value)
+            val cutoff = timestampMs - windowMs
+            while (samples.isNotEmpty() && samples.first().first < cutoff) {
+                samples.removeFirst()
+            }
+            return samples.map { it.second }.average().toFloat()
+        }
+
+        fun clear() = samples.clear()
     }
 
     /**

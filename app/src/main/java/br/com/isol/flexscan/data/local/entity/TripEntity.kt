@@ -21,6 +21,7 @@ data class TripEntity(
     val routeType: String, // "Urbano", "Rodovia", "Misto"
     val originName: String = "",
     val destinationName: String = "",
-    val routePointsJson: String = "[]"
+    val routePointsJson: String = "[]",
+    val consumptionSamplesJson: String = "[]"
 )
 

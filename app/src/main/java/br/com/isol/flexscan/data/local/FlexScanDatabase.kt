@@ -15,7 +15,7 @@ import br.com.isol.flexscan.data.local.entity.TripEntity
 
 @Database(
     entities = [TripEntity::class, DtcEntity::class, SavedPlaceEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class FlexScanDatabase : RoomDatabase() {
@@ -69,6 +69,12 @@ abstract class FlexScanDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trips ADD COLUMN consumptionSamplesJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         fun getInstance(context: Context): FlexScanDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -76,7 +82,7 @@ abstract class FlexScanDatabase : RoomDatabase() {
                     FlexScanDatabase::class.java,
                     "flexscan_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

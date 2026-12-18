@@ -1,42 +1,34 @@
 package br.com.isol.flexscan.ui.screens
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,24 +37,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.isol.flexscan.domain.model.DtcInfo
 import br.com.isol.flexscan.domain.model.DtcSeverity
-import br.com.isol.flexscan.domain.model.ModuleStatus
-import br.com.isol.flexscan.ui.theme.AmberAlert
-import br.com.isol.flexscan.ui.theme.AutoBackground
-import br.com.isol.flexscan.ui.theme.AutoBorder
-import br.com.isol.flexscan.ui.theme.AutoSurface
-import br.com.isol.flexscan.ui.theme.AutoSurfaceElevated
-import br.com.isol.flexscan.ui.theme.CyanAccent
-import br.com.isol.flexscan.ui.theme.EmeraldPrimary
-import br.com.isol.flexscan.ui.theme.RedDanger
-import br.com.isol.flexscan.ui.theme.TextMuted
-import br.com.isol.flexscan.ui.theme.TextPrimary
-import br.com.isol.flexscan.ui.theme.TextSecondary
+import br.com.isol.flexscan.ui.components.ConnectionBanner
+import br.com.isol.flexscan.ui.components.DiagnosticStateCard
+import br.com.isol.flexscan.ui.components.PrimaryButton
+import br.com.isol.flexscan.ui.theme.FlexScanTheme
+import br.com.isol.flexscan.ui.viewmodel.ConnectionUiState
+import br.com.isol.flexscan.ui.viewmodel.DiagnosticStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,283 +59,141 @@ import java.util.Locale
 @Composable
 fun DiagnosticsScreen(
     dtcs: List<DtcInfo>,
-    moduleStatuses: List<ModuleStatus>,
+    diagnosticStatus: DiagnosticStatus,
+    connectionUiState: ConnectionUiState,
+    bannerText: String,
     isScanning: Boolean,
+    isConnected: Boolean,
+    isDriving: Boolean,
     lastScanTimestamp: Long?,
-    onRunScan: () -> Unit,
-    onClearDtcs: () -> Unit
+    onClickConnectionBar: () -> Unit,
+    onRunScan: () -> Unit
 ) {
-    var showClearDialog by remember { mutableStateOf(false) }
-    val activeCount = dtcs.count { it.severity == DtcSeverity.ACTIVE }
+    val colors = FlexScanTheme.colors
+    val context = LocalContext.current
 
-    if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            containerColor = AutoSurface,
-            title = {
-                Text(
-                    text = "Limpar Códigos (Mode 04)?",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "Isso enviará o comando OBD2 Mode 04 para apagar a luz da injeção (MIL) e reiniciar os monitores de emissão. Certifique-se de que o motor esteja desligado com a ignição ligada.",
-                    color = TextSecondary,
-                    fontSize = 13.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearDialog = false
-                        onClearDtcs()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = RedDanger)
-                ) {
-                    Text("Confirmar Limpeza", color = TextPrimary, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancelar", color = TextSecondary)
-                }
-            }
-        )
+    val subtitle = when {
+        isDriving -> "Pare o veículo para ler os códigos com segurança."
+        !isConnected && diagnosticStatus == DiagnosticStatus.NOT_VERIFIED -> "Conecte o adaptador e leia os códigos com o carro parado."
+        lastScanTimestamp != null -> {
+            val fmt = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
+            "Última leitura válida: ${fmt.format(Date(lastScanTimestamp))}"
+        }
+        else -> "Leia os códigos com o carro parado."
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AutoBackground)
+            .background(colors.background)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "Diagnóstico OBD2 (DTC)",
-            color = TextPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
+            text = "Diagnóstico",
+            color = colors.textPrimary,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.ExtraBold
         )
 
-        // Anel de Saúde Geral + Botão Nova Varredura Completa
-        Card(
-            colors = CardDefaults.cardColors(containerColor = AutoSurface),
-            border = BorderStroke(1.dp, AutoBorder),
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                val ringColor = when {
-                    activeCount > 0 -> RedDanger
-                    dtcs.isNotEmpty() -> AmberAlert
-                    else -> EmeraldPrimary
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(128.dp)
-                        .clip(CircleShape)
-                        .background(ringColor.copy(alpha = 0.10f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = AutoBackground,
-                        border = BorderStroke(3.dp, ringColor),
-                        modifier = Modifier.size(112.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            if (isScanning) {
-                                CircularProgressIndicator(
-                                    color = CyanAccent,
-                                    modifier = Modifier.size(28.dp),
-                                    strokeWidth = 3.dp
-                                )
-                            } else {
-                                Text(
-                                    text = when {
-                                        activeCount > 0 -> "$activeCount FALHA"
-                                        dtcs.isNotEmpty() -> "${dtcs.size} PEND."
-                                        else -> "OK"
-                                    },
-                                    color = ringColor,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 20.sp
-                                )
-                                Text(
-                                    text = if (dtcs.isEmpty()) "Sem Erros" else "Mode 03/07",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                val scanLabel = lastScanTimestamp?.let {
-                    val fmt = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
-                    "Última varredura: ${fmt.format(Date(it))}"
-                } ?: "Nenhuma varredura executada nesta sessão"
-
-                Text(text = scanLabel, color = TextMuted, fontSize = 11.sp)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Button(
-                    onClick = onRunScan,
-                    enabled = !isScanning,
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = AutoBackground,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isScanning) "Lendo Mode 03 & Mode 07..." else "Nova Varredura Completa",
-                        color = AutoBackground,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                OutlinedButton(
-                    onClick = { showClearDialog = true },
-                    enabled = !isScanning,
-                    border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = null,
-                        tint = RedDanger,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Limpar Códigos de Falha (Mode 04)",
-                        color = RedDanger,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
-        // Status dos Módulos (ECU Injeção, Transmissão, Emissões/Lambda)
-        Text(
-            text = "Status dos Módulos",
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            moduleStatuses.forEach { mod ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = AutoSurface),
-                    border = BorderStroke(1.dp, AutoBorder),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = mod.name,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
-                            )
-                            Text(text = mod.code, color = TextMuted, fontSize = 11.sp)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (mod.isOk) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = if (mod.isOk) EmeraldPrimary else RedDanger,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = mod.statusText,
-                                color = if (mod.isOk) EmeraldPrimary else RedDanger,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Lista de Códigos DTC
-        Text(
-            text = "Códigos de Falha Armazenados (${dtcs.size})",
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp
+        ConnectionBanner(
+            uiState = connectionUiState,
+            label = bannerText,
+            onClick = onClickConnectionBar
         )
 
-        if (dtcs.isEmpty()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = AutoSurface),
-                border = BorderStroke(1.dp, AutoBorder),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+        Spacer(modifier = Modifier.height(8.dp))
+
+        DiagnosticStateCard(
+            status = diagnosticStatus,
+            codeCount = dtcs.size,
+            subtitle = subtitle
+        )
+
+        PrimaryButton(
+            text = when {
+                isScanning -> "Verificando…"
+                !isConnected -> "Conecte o adaptador para ler"
+                isDriving -> "Pare o veículo para ler"
+                else -> "Ler códigos"
+            },
+            enabled = isConnected && !isScanning && !isDriving,
+            onClick = onRunScan
+        )
+
+        if (dtcs.isNotEmpty() && (diagnosticStatus == DiagnosticStatus.CODES_FOUND || lastScanTimestamp != null)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Nenhum código DTC ativo ou pendente na memória da ECU.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(16.dp)
+                    text = if (lastScanTimestamp != null && diagnosticStatus == DiagnosticStatus.NOT_VERIFIED) {
+                        "Leitura histórica (${dtcs.size})"
+                    } else {
+                        "Códigos encontrados (${dtcs.size})"
+                    },
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
                 )
+                OutlinedButton(
+                    onClick = {
+                        val report = buildString {
+                            appendLine("Relatório de Falhas FlexScan OBD2")
+                            dtcs.forEach { d ->
+                                val sev = if (d.severity == DtcSeverity.ACTIVE) "Ativo" else "Pendente"
+                                appendLine("• ${d.code} ($sev): ${d.title}")
+                                appendLine("  Causa provável: ${d.probableCause}")
+                            }
+                        }
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Compartilhar relatório"))
+                    },
+                    border = BorderStroke(1.dp, colors.info),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Compartilhar códigos",
+                        tint = colors.info,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Enviar", color = colors.info, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
-        } else {
+
             dtcs.forEach { dtc ->
                 DtcExpandableCard(dtc = dtc)
             }
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
 @Composable
 private fun DtcExpandableCard(dtc: DtcInfo) {
+    val colors = FlexScanTheme.colors
     var expanded by remember { mutableStateOf(dtc.severity == DtcSeverity.ACTIVE) }
-    val severityColor = if (dtc.severity == DtcSeverity.ACTIVE) RedDanger else AmberAlert
+    val severityColor = if (dtc.severity == DtcSeverity.ACTIVE) colors.critical else colors.warning
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = AutoSurface),
-        border = BorderStroke(1.dp, severityColor.copy(alpha = 0.45f)),
-        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        border = BorderStroke(1.dp, colors.border),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .semantics { stateDescription = if (expanded) "Expandido" else "Recolhido" }
             .clickable { expanded = !expanded }
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -358,37 +205,36 @@ private fun DtcExpandableCard(dtc: DtcInfo) {
                 ) {
                     Surface(
                         color = severityColor.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(6.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
                             text = dtc.code,
                             color = severityColor,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
                             text = dtc.title,
-                            color = TextPrimary,
+                            color = colors.textPrimary,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp
+                            fontSize = 15.sp
                         )
                         Text(
-                            text = if (dtc.severity == DtcSeverity.ACTIVE) "ATIVO (Mode 03 • MIL Acesa)"
-                            else "PENDENTE (Mode 07)",
+                            text = if (dtc.severity == DtcSeverity.ACTIVE) "Código ativo" else "Código pendente",
                             color = severityColor,
-                            fontSize = 10.sp
+                            fontSize = 14.sp
                         )
                     }
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = TextSecondary
+                    contentDescription = if (expanded) "Recolher detalhes" else "Expandir detalhes",
+                    tint = colors.textSecondary
                 )
             }
 
@@ -397,24 +243,23 @@ private fun DtcExpandableCard(dtc: DtcInfo) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 10.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(AutoSurfaceElevated)
-                        .padding(10.dp),
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceRaised)
+                        .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Descrição Técnica: ${dtc.description}",
-                        color = TextPrimary,
-                        fontSize = 12.sp
+                        text = "Descrição: ${dtc.description}",
+                        color = colors.textPrimary,
+                        fontSize = 14.sp
                     )
                     Text(
-                        text = "Causa Provável: ${dtc.probableCause}",
-                        color = TextSecondary,
-                        fontSize = 12.sp
+                        text = "Causa provável: ${dtc.probableCause}",
+                        color = colors.textSecondary,
+                        fontSize = 14.sp
                     )
                 }
             }
         }
     }
 }
-

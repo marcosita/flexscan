@@ -10,6 +10,7 @@ import br.com.isol.flexscan.data.repository.FlexScanRepository
 import br.com.isol.flexscan.domain.model.ConnectionStatus
 import br.com.isol.flexscan.domain.model.ConsumptionCalcMode
 import br.com.isol.flexscan.domain.model.ConsumptionCalculator
+import br.com.isol.flexscan.domain.model.ConsumptionSample
 import br.com.isol.flexscan.domain.model.DashboardTemplate
 import br.com.isol.flexscan.domain.model.DtcInfo
 import br.com.isol.flexscan.domain.model.DtcSeverity
@@ -49,6 +50,7 @@ data class ConsumptionSummaryUi(
 class MainViewModel(private val repository: FlexScanRepository) : ViewModel() {
 
     val telemetry: StateFlow<TelemetryData> = repository.telemetry
+    val liveConsumptionSamples: StateFlow<List<ConsumptionSample>> = repository.liveConsumptionSamples
     val connectionStatus: StateFlow<ConnectionStatus> = repository.connectionStatus
     val vehicleProfile: StateFlow<VehicleProfile> = repository.vehicleProfile
     val themeMode: StateFlow<AppThemeMode> = repository.themeMode
@@ -81,6 +83,29 @@ class MainViewModel(private val repository: FlexScanRepository) : ViewModel() {
 
     private val _selectedPeriod = MutableStateFlow(StatsPeriod.SEVEN_DAYS)
     val selectedPeriod: StateFlow<StatsPeriod> = _selectedPeriod.asStateFlow()
+
+    private val _diagnosticStatus = MutableStateFlow(DiagnosticStatus.NOT_VERIFIED)
+    val diagnosticStatus: StateFlow<DiagnosticStatus> = _diagnosticStatus.asStateFlow()
+
+    val dashboardPresentation: StateFlow<DashboardPresentation> = combine(
+        connectionStatus,
+        telemetry,
+        vehicleProfile
+    ) { status, tel, profile ->
+        TelemetryPresentationMapper.mapDashboard(
+            status = status,
+            telemetry = tel,
+            hasConfiguredAdapter = !profile.selectedAdapterAddress.isNullOrBlank()
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = TelemetryPresentationMapper.mapDashboard(
+            ConnectionStatus(),
+            TelemetryData(),
+            hasConfiguredAdapter = false
+        )
+    )
 
     private val _isScanningDtcs = MutableStateFlow(false)
     val isScanningDtcs: StateFlow<Boolean> = _isScanningDtcs.asStateFlow()
@@ -167,31 +192,46 @@ class MainViewModel(private val repository: FlexScanRepository) : ViewModel() {
         initialValue = ConsumptionSummaryUi()
     )
 
-    val moduleStatuses: StateFlow<List<ModuleStatus>> = dtcs.combine(connectionStatus) { dtcList, _ ->
-        val hasEcuFault = dtcList.any { it.code.startsWith("P01") || it.code.startsWith("P03") || it.code.startsWith("P06") }
-        val hasTcuFault = dtcList.any { it.code.startsWith("P07") }
-        val hasEmissionFault = dtcList.any { it.code.startsWith("P04") || it.code.startsWith("P013") }
-
-        listOf(
-            ModuleStatus(
-                name = "ECU Injeção",
-                code = "01 • Motor",
-                isOk = !hasEcuFault,
-                statusText = if (hasEcuFault) "Falha detectada" else "OK • Sem códigos"
-            ),
-            ModuleStatus(
-                name = "Transmissão",
-                code = "02 • TCU",
-                isOk = !hasTcuFault,
-                statusText = if (hasTcuFault) "Alerta TCU" else "OK • Operação normal"
-            ),
-            ModuleStatus(
-                name = "Emissões / Lambda",
-                code = "03 • Catalisador",
-                isOk = !hasEmissionFault,
-                statusText = if (hasEmissionFault) "Pendente / Alerta" else "OK • Monitores prontos"
-            )
-        )
+    val moduleStatuses: StateFlow<List<ModuleStatus>> = dtcs.combine(_lastScanTimestamp) { dtcList, lastScan ->
+        if (lastScan == null || dtcList.isEmpty()) {
+            emptyList()
+        } else {
+            val areas = mutableListOf<ModuleStatus>()
+            val ecuDtcs = dtcList.filter { it.code.startsWith("P01") || it.code.startsWith("P02") || it.code.startsWith("P03") || it.code.startsWith("P05") || it.code.startsWith("P06") }
+            if (ecuDtcs.isNotEmpty()) {
+                areas.add(
+                    ModuleStatus(
+                        name = "Injeção / Motor",
+                        code = ecuDtcs.joinToString(", ") { it.code },
+                        isOk = false,
+                        statusText = "${ecuDtcs.size} código(s)"
+                    )
+                )
+            }
+            val emissionDtcs = dtcList.filter { it.code.startsWith("P04") }
+            if (emissionDtcs.isNotEmpty()) {
+                areas.add(
+                    ModuleStatus(
+                        name = "Emissões / Catalisador",
+                        code = emissionDtcs.joinToString(", ") { it.code },
+                        isOk = false,
+                        statusText = "${emissionDtcs.size} código(s)"
+                    )
+                )
+            }
+            val otherDtcs = dtcList.filter { it !in ecuDtcs && it !in emissionDtcs }
+            if (otherDtcs.isNotEmpty()) {
+                areas.add(
+                    ModuleStatus(
+                        name = "Outros Sistemas",
+                        code = otherDtcs.joinToString(", ") { it.code },
+                        isOk = false,
+                        statusText = "${otherDtcs.size} código(s)"
+                    )
+                )
+            }
+            areas
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -201,6 +241,14 @@ class MainViewModel(private val repository: FlexScanRepository) : ViewModel() {
     init {
         refreshPairedDevices()
         repository.tryAutoConnectIfConfigured()
+        viewModelScope.launch {
+            repository.mafFallbackNotice.collect { notice ->
+                if (notice != null) {
+                    showToast(notice)
+                    repository.clearMafFallbackNotice()
+                }
+            }
+        }
     }
 
     fun tryAutoConnect() {
@@ -250,6 +298,18 @@ class MainViewModel(private val repository: FlexScanRepository) : ViewModel() {
         }
     }
 
+    fun deleteTrip(trip: TripEntity) {
+        viewModelScope.launch {
+            repository.deleteTrip(trip.id)
+        }
+    }
+
+    fun restoreTrip(trip: TripEntity) {
+        viewModelScope.launch {
+            repository.restoreTrip(trip)
+        }
+    }
+
     fun selectDashboardTemplate(id: String) {
         repository.selectDashboardTemplate(id)
     }
@@ -295,19 +355,45 @@ class MainViewModel(private val repository: FlexScanRepository) : ViewModel() {
         if (_isScanningDtcs.value) return
         viewModelScope.launch {
             _isScanningDtcs.value = true
-            val found = repository.scanDtcs()
+            _diagnosticStatus.value = DiagnosticStatus.SCANNING
+            val outcome = repository.scanDtcsWithOutcome()
             _isScanningDtcs.value = false
-            if (found == null) {
+            if (outcome == null) {
+                _diagnosticStatus.value = DiagnosticStatus.FAILED
                 showToast("Conecte ao adaptador ELM327 primeiro para ler a ECU.")
                 return@launch
             }
+            if (outcome.hasError) {
+                _diagnosticStatus.value = DiagnosticStatus.FAILED
+                showToast("Não foi possível concluir a leitura da ECU.")
+                return@launch
+            }
             _lastScanTimestamp.value = System.currentTimeMillis()
+            val found = outcome.dtcs
+            _diagnosticStatus.value = when {
+                found.isNotEmpty() -> DiagnosticStatus.CODES_FOUND
+                !outcome.isComplete -> DiagnosticStatus.INCOMPLETE
+                else -> DiagnosticStatus.NO_CODES_FOUND
+            }
             val activeCount = found.count { it.severity == DtcSeverity.ACTIVE }
             showToast(
-                if (found.isEmpty()) "Varredura concluída: nenhum código encontrado na ECU."
-                else "Varredura concluída: ${found.size} registro(s) ($activeCount ativo)."
+                when {
+                    found.isNotEmpty() -> "Varredura concluída: ${found.size} código(s) ($activeCount ativo)."
+                    !outcome.isComplete -> "Leitura incompleta: verifique a ignição e tente novamente."
+                    else -> "Nenhum código encontrado nesta leitura."
+                }
             )
         }
+    }
+
+    fun startDemoMode() {
+        repository.startDemoMode()
+        showToast("Modo demonstração ativo (dados simulados).")
+    }
+
+    fun stopDemoMode() {
+        repository.stopDemoMode()
+        showToast("Modo demonstração encerrado.")
     }
 
     fun clearAllDtcs() {

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +65,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -74,6 +78,10 @@ import br.com.isol.flexscan.domain.model.DashboardMetric
 import br.com.isol.flexscan.domain.model.DashboardTemplate
 import br.com.isol.flexscan.domain.model.TelemetryData
 import br.com.isol.flexscan.domain.model.VehicleProfile
+import br.com.isol.flexscan.ui.components.ConnectionBanner
+import br.com.isol.flexscan.ui.components.EmptyStateCard
+import br.com.isol.flexscan.ui.components.MetricCard
+import br.com.isol.flexscan.ui.components.PrimaryButton
 import br.com.isol.flexscan.ui.theme.AmberAlert
 import br.com.isol.flexscan.ui.theme.AutoBackground
 import br.com.isol.flexscan.ui.theme.AutoBorder
@@ -81,10 +89,14 @@ import br.com.isol.flexscan.ui.theme.AutoSurface
 import br.com.isol.flexscan.ui.theme.AutoSurfaceElevated
 import br.com.isol.flexscan.ui.theme.CyanAccent
 import br.com.isol.flexscan.ui.theme.EmeraldPrimary
+import br.com.isol.flexscan.ui.theme.FlexScanTheme
+import br.com.isol.flexscan.ui.theme.PtBrFormat
 import br.com.isol.flexscan.ui.theme.RedDanger
-import br.com.isol.flexscan.ui.theme.TextMuted
 import br.com.isol.flexscan.ui.theme.TextPrimary
 import br.com.isol.flexscan.ui.theme.TextSecondary
+import br.com.isol.flexscan.ui.viewmodel.ConnectionUiState
+import br.com.isol.flexscan.ui.viewmodel.DashboardPresentation
+import br.com.isol.flexscan.ui.viewmodel.TelemetryPresentationMapper
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
@@ -93,14 +105,23 @@ import kotlin.math.sin
 fun DashboardScreen(
     telemetry: TelemetryData,
     connectionStatus: ConnectionStatus,
+    presentation: DashboardPresentation,
     vehicleProfile: VehicleProfile,
     templates: List<DashboardTemplate>,
     activeTemplate: DashboardTemplate,
     onSelectTemplate: (String) -> Unit,
     onSaveTemplate: (DashboardTemplate) -> Unit,
-    onDeleteTemplate: (String) -> Unit
+    onDeleteTemplate: (String) -> Unit,
+    onClickConnectionBar: () -> Unit,
+    onStopDemo: () -> Unit,
+    onDrivingBlockedAction: () -> Unit
 ) {
+    val colors = FlexScanTheme.colors
     var editingTemplate by remember { mutableStateOf<DashboardTemplate?>(null) }
+    val isConnected = presentation.hasLiveReading ||
+        presentation.connectionUiState == ConnectionUiState.CONNECTED_WAITING
+    val isDriving = telemetry.speedKmh > 10
+    val hasConfiguredAdapter = !vehicleProfile.selectedAdapterAddress.isNullOrBlank()
 
     editingTemplate?.let { tpl ->
         TemplateEditorDialog(
@@ -118,73 +139,373 @@ fun DashboardScreen(
         )
     }
 
-    val scrollModifier = if (activeTemplate.metrics.size > 4) {
-        Modifier.verticalScroll(rememberScrollState())
-    } else {
-        Modifier
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AutoBackground)
-            .then(scrollModifier)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .background(colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Barra Superior Compacta (1 linha: Status + Latência + Bateria)
-        CompactConnectionBar(
-            connectionStatus = connectionStatus,
-            vehicleName = vehicleProfile.modelName
-        )
-
-        // Seletor de Templates de Painel + Botão Editar / Novo
-        TemplateSelectorRow(
-            templates = templates,
-            activeTemplateId = activeTemplate.id,
-            onSelectTemplate = onSelectTemplate,
-            onEditActive = { editingTemplate = activeTemplate },
-            onCreateNew = {
-                editingTemplate = DashboardTemplate(
-                    id = "custom_${System.currentTimeMillis()}",
-                    name = "Meu Painel ${templates.size + 1}",
-                    showTachometerCluster = true,
-                    metrics = listOf(
-                        DashboardMetric.COOLANT_TEMP,
-                        DashboardMetric.INSTANT_CONSUMPTION,
-                        DashboardMetric.BATTERY_VOLTAGE
-                    )
-                )
-            }
-        )
-
-        // Conta-giros Circular + Velocímetro Digital (opcional por template)
-        if (activeTemplate.showTachometerCluster) {
-            TachometerClusterCard(
-                telemetry = telemetry,
-                clusterStyle = activeTemplate.clusterStyle,
-                compact = activeTemplate.metrics.size > 2
+        // Cabeçalho limpo: FlexScan + ConnectionBanner (como Mockup 01)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "FlexScan",
+                color = colors.textPrimary,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            ConnectionBanner(
+                uiState = presentation.connectionUiState,
+                label = presentation.bannerText,
+                onClick = onClickConnectionBar
             )
         }
 
-        // Grade dinâmica de displays configurados no template ativo
-        val metricRows = activeTemplate.metrics.chunked(2)
-        metricRows.forEach { rowMetrics ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Rótulo permanente de Demonstração (nunca confunde com leitura real)
+        if (presentation.isDemo) {
+            Surface(
+                color = colors.info.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, colors.info),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                rowMetrics.forEach { metric ->
-                    MetricDisplayCard(
-                        modifier = Modifier.weight(1f),
-                        metric = metric,
-                        telemetry = telemetry
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Demonstração ativa • dados simulados",
+                        color = colors.info,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
                     )
-                }
-                if (rowMetrics.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(onClick = onStopDemo) {
+                        Text("Encerrar", color = colors.info, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
+        }
+
+        // Primeira abertura sem adaptador configurado
+        if (!hasConfiguredAdapter && !isConnected && !presentation.isDemo) {
+            EmptyStateCard(
+                title = "Nenhum adaptador configurado",
+                message = "Conecte um adaptador ELM327 para acompanhar velocidade, RPM e consumo em tempo real.",
+                actionLabel = "Conectar adaptador",
+                onAction = onClickConnectionBar
+            )
+        }
+
+        // Mostrador Principal (Velocidade 68sp + RPM secundário + Arco discreto)
+        if (activeTemplate.showTachometerCluster) {
+            PrimaryDrivingDialCard(
+                telemetry = telemetry,
+                presentation = presentation
+            )
+        }
+
+        // Consumo destacado uma única vez (36-44sp)
+        MetricCard(
+            title = presentation.consumptionLabel,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = presentation.consumptionValueText,
+                color = if (presentation.hasLiveReading) colors.textPrimary else colors.textSecondary,
+                fontSize = 38.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Default
+            )
+        }
+
+        // Seletor de Templates e métricas adicionais (Economia / Técnico / Personalizado)
+        if (!isDriving || activeTemplate.id != "painel_1") {
+            Spacer(modifier = Modifier.height(4.dp))
+            TemplateSelectorRow(
+                templates = templates,
+                activeTemplateId = activeTemplate.id,
+                onSelectTemplate = onSelectTemplate,
+                onEditActive = {
+                    if (isDriving) onDrivingBlockedAction() else editingTemplate = activeTemplate
+                },
+                onCreateNew = {
+                    if (isDriving) {
+                        onDrivingBlockedAction()
+                    } else {
+                        editingTemplate = DashboardTemplate(
+                            id = "custom_${System.currentTimeMillis()}",
+                            name = "Painel ${templates.size + 1}",
+                            showTachometerCluster = true,
+                            metrics = listOf(
+                                DashboardMetric.COOLANT_TEMP,
+                                DashboardMetric.BATTERY_VOLTAGE
+                            )
+                        )
+                    }
+                }
+            )
+
+            // Métricas extras para Economia / Técnico / Personalizado (sem duplicar consumo em Direção)
+            val extraMetrics = if (activeTemplate.id == "painel_1") {
+                emptyList()
+            } else {
+                activeTemplate.metrics.filter { it != DashboardMetric.INSTANT_CONSUMPTION }
+            }
+            val metricRows = extraMetrics.chunked(2)
+            metricRows.forEach { rowMetrics ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    rowMetrics.forEach { metric ->
+                        MetricDisplayCard(
+                            modifier = Modifier.weight(1f),
+                            metric = metric,
+                            telemetry = telemetry,
+                            isConnected = isConnected || presentation.isDemo
+                        )
+                    }
+                    if (rowMetrics.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun PrimaryDrivingDialCard(
+    telemetry: TelemetryData,
+    presentation: DashboardPresentation
+) {
+    val colors = FlexScanTheme.colors
+    val targetRpm = if (presentation.hasLiveReading) telemetry.rpm.toFloat().coerceIn(0f, 7000f) else 0f
+    val animatedRpm by animateFloatAsState(
+        targetValue = targetRpm,
+        animationSpec = tween(durationMillis = 120),
+        label = "rpmArcAnim"
+    )
+
+    val dialDesc = if (presentation.hasLiveReading) {
+        "Velocidade ${presentation.speedText} quilômetros por hora, ${presentation.rpmText}, temperatura ${telemetry.coolantTempC} graus"
+    } else {
+        "Sem leitura ao vivo"
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        border = BorderStroke(1.dp, colors.border),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = dialDesc }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = presentation.rpmText,
+                    color = colors.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(186.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val trackColor = colors.surfaceRaised
+                    val activeColor = if (animatedRpm >= 6000f) colors.warning else colors.primary
+                    Canvas(modifier = Modifier.size(204.dp)) {
+                        val strokeWidth = 12.dp.toPx()
+                        val diameter = size.minDimension - strokeWidth
+                        val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+                        val arcSize = Size(diameter, diameter)
+
+                        val startAngle = 175f
+                        val sweepTotal = 190f
+
+                        drawArc(
+                            color = trackColor,
+                            startAngle = startAngle,
+                            sweepAngle = sweepTotal,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        )
+
+                        val ratio = (animatedRpm / 7000f).coerceIn(0f, 1f)
+                        val activeSweep = sweepTotal * ratio
+                        if (activeSweep > 1f) {
+                            drawArc(
+                                color = activeColor,
+                                startAngle = startAngle,
+                                sweepAngle = activeSweep,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(top = 34.dp)
+                    ) {
+                        Text(
+                            text = presentation.speedText,
+                            color = colors.textPrimary,
+                            fontSize = 64.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "km/h",
+                            color = colors.textSecondary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (!presentation.hasLiveReading) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Sem leitura ao vivo",
+                                color = colors.textSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // Barra vertical de temperatura do motor (50–120°C) à direita do bloco RPM/velocidade
+            VerticalCoolantTempBar(
+                tempC = telemetry.coolantTempC,
+                hasReading = presentation.hasLiveReading && telemetry.coolantTempC > -20
+            )
+        }
+    }
+}
+
+@Composable
+private fun VerticalCoolantTempBar(
+    tempC: Int,
+    hasReading: Boolean
+) {
+    val colors = FlexScanTheme.colors
+    val statusText = when {
+        !hasReading -> "—"
+        tempC >= 105 -> "QUENTE"
+        tempC < 75 -> "FRIO"
+        else -> "NORMAL"
+    }
+    val statusColor = when {
+        !hasReading -> colors.textSecondary
+        tempC >= 105 -> colors.critical
+        tempC < 75 -> colors.info
+        else -> colors.primary
+    }
+
+    Column(
+        modifier = Modifier.width(68.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = if (hasReading) "${tempC}°" else "—",
+            color = if (hasReading && tempC >= 105) colors.critical else colors.textPrimary,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.ExtraBold,
+            fontFamily = FontFamily.Monospace
+        )
+        Text(
+            text = "TEMP",
+            color = colors.textSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        val trackBg = colors.surfaceRaised
+        val knobBorder = colors.surface
+        val redColor = colors.critical
+        val yellowColor = colors.warning
+        val greenColor = colors.primary
+        val blueColor = colors.info
+
+        Canvas(
+            modifier = Modifier
+                .width(18.dp)
+                .height(124.dp)
+        ) {
+            val barW = 10.dp.toPx()
+            val barX = (size.width - barW) / 2f
+            if (!hasReading) {
+                drawRoundRect(
+                    color = trackBg,
+                    topLeft = Offset(barX, 0f),
+                    size = Size(barW, size.height),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                )
+            } else {
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(redColor, yellowColor, greenColor, blueColor)
+                    ),
+                    topLeft = Offset(barX, 0f),
+                    size = Size(barW, size.height),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                )
+                val ratio = ((tempC - 50f) / 70f).coerceIn(0f, 1f)
+                val markerY = size.height - (ratio * size.height)
+                drawCircle(
+                    color = knobBorder,
+                    radius = 7.dp.toPx(),
+                    center = Offset(size.width / 2f, markerY)
+                )
+                drawCircle(
+                    color = if (tempC >= 105) redColor else Color.White,
+                    radius = 4.5.dp.toPx(),
+                    center = Offset(size.width / 2f, markerY)
+                )
+            }
+        }
+
+        Surface(
+            color = if (hasReading && tempC >= 105) colors.critical.copy(alpha = 0.2f) else colors.surfaceRaised,
+            shape = RoundedCornerShape(8.dp),
+            border = if (hasReading && tempC >= 105) BorderStroke(1.dp, colors.critical) else null
+        ) {
+            Text(
+                text = statusText,
+                color = statusColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            )
         }
     }
 }
@@ -192,7 +513,8 @@ fun DashboardScreen(
 @Composable
 private fun CompactConnectionBar(
     connectionStatus: ConnectionStatus,
-    vehicleName: String
+    vehicleName: String,
+    onClick: () -> Unit
 ) {
     val dotColor by animateColorAsState(
         targetValue = when (connectionStatus.state) {
@@ -200,21 +522,29 @@ private fun CompactConnectionBar(
             ConnectionState.SIMULATOR -> CyanAccent
             ConnectionState.CONNECTING, ConnectionState.INITIALIZING -> AmberAlert
             ConnectionState.ERROR -> RedDanger
-            ConnectionState.DISCONNECTED -> TextMuted
+            ConnectionState.DISCONNECTED -> TextSecondary
         },
         label = "dotColor"
     )
+    val hasBatteryReading = connectionStatus.batteryVoltage > 0.5f &&
+        (connectionStatus.state == ConnectionState.CONNECTED || connectionStatus.state == ConnectionState.SIMULATOR)
 
     Surface(
+        onClick = onClick,
         color = AutoSurface,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, AutoBorder),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(
+            1.dp,
+            if (connectionStatus.state == ConnectionState.ERROR) RedDanger.copy(alpha = 0.6f) else AutoBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -224,38 +554,45 @@ private fun CompactConnectionBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(9.dp)
+                        .size(10.dp)
                         .clip(CircleShape)
                         .background(dotColor)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (connectionStatus.state == ConnectionState.CONNECTED) {
-                        "${connectionStatus.deviceName} • ${connectionStatus.latencyMs}ms"
-                    } else {
-                        "${connectionStatus.statusMessage} • $vehicleName"
+                    text = when (connectionStatus.state) {
+                        ConnectionState.CONNECTED -> "${connectionStatus.deviceName} • ${connectionStatus.latencyMs}ms"
+                        ConnectionState.ERROR -> "${connectionStatus.statusMessage} (toque p/ tentar)"
+                        ConnectionState.DISCONNECTED -> "Desconectado • toque p/ conectar"
+                        else -> "${connectionStatus.statusMessage} • $vehicleName"
                     },
                     color = TextPrimary,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
             }
 
+            Spacer(modifier = Modifier.width(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val battColor = when {
+                    !hasBatteryReading -> TextSecondary
+                    connectionStatus.batteryVoltage <= 11.8f -> RedDanger
+                    else -> EmeraldPrimary
+                }
                 Icon(
                     imageVector = Icons.Rounded.BatteryChargingFull,
-                    contentDescription = "Tensão da Bateria",
-                    tint = if (connectionStatus.batteryVoltage in 1f..11.8f) RedDanger else EmeraldPrimary,
-                    modifier = Modifier.size(15.dp)
+                    contentDescription = "Tensão da bateria",
+                    tint = battColor,
+                    modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(3.dp))
                 Text(
-                    text = String.format(Locale.getDefault(), "%.1fV", connectionStatus.batteryVoltage),
-                    color = if (connectionStatus.batteryVoltage in 1f..11.8f) RedDanger else EmeraldPrimary,
+                    text = if (hasBatteryReading) "${PtBrFormat.decimal(connectionStatus.batteryVoltage, 1)} V" else "— V",
+                    color = battColor,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
+                    fontSize = 13.sp
                 )
             }
         }
@@ -315,10 +652,10 @@ private fun TemplateSelectorRow(
             shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, AutoBorder)
         ) {
-            IconButton(onClick = onEditActive, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onEditActive, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Edit,
-                    contentDescription = "Editar Template",
+                    contentDescription = "Editar painel atual",
                     tint = CyanAccent,
                     modifier = Modifier.size(20.dp)
                 )
@@ -330,10 +667,10 @@ private fun TemplateSelectorRow(
             shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, AutoBorder)
         ) {
-            IconButton(onClick = onCreateNew, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onCreateNew, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "Novo Template",
+                    contentDescription = "Criar novo painel",
                     tint = EmeraldPrimary,
                     modifier = Modifier.size(22.dp)
                 )
@@ -345,11 +682,14 @@ private fun TemplateSelectorRow(
 @Composable
 private fun TachometerClusterCard(
     telemetry: TelemetryData,
+    isConnected: Boolean,
     clusterStyle: ClusterStyle,
     compact: Boolean
 ) {
+    val activeRpm = if (isConnected) telemetry.rpm else 0
+    val activeSpeed = if (isConnected) telemetry.speedKmh else 0
     val animatedRpm by animateFloatAsState(
-        targetValue = telemetry.rpm.toFloat().coerceIn(0f, 8000f),
+        targetValue = activeRpm.toFloat().coerceIn(0f, 8000f),
         animationSpec = tween(durationMillis = 120),
         label = "rpmAnim"
     )
@@ -360,16 +700,24 @@ private fun TachometerClusterCard(
     }
 
     val instantConsumptionText = when {
-        telemetry.rpm <= 0 -> "— km/L"
-        telemetry.speedKmh <= 3 -> String.format(Locale("pt", "BR"), "%.2f L/h", telemetry.instantLitersPerHour)
-        else -> String.format(Locale("pt", "BR"), "%.1f km/L", telemetry.instantConsumptionKmL)
+        !isConnected || telemetry.rpm <= 0 -> "— km/L"
+        telemetry.speedKmh <= 3 -> "${PtBrFormat.decimal(telemetry.instantLitersPerHour, 2)} L/h"
+        else -> "${PtBrFormat.decimal(telemetry.instantConsumptionKmL, 1)} km/L"
+    }
+
+    val clusterDescription = if (isConnected) {
+        "Velocidade $activeSpeed quilômetros por hora, $activeRpm RPM, marcha ${telemetry.estimatedGear}, consumo $instantConsumptionText"
+    } else {
+        "Painel desconectado, sem leitura"
     }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = AutoSurface),
         border = BorderStroke(1.dp, AutoBorder),
-        shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth()
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = clusterDescription }
     ) {
         if (clusterStyle == ClusterStyle.DUAL_SIDE_BY_SIDE) {
             Row(
@@ -386,11 +734,11 @@ private fun TachometerClusterCard(
                     RpmArcCanvas(animatedRpm = animatedRpm, strokeDp = 14f)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "${telemetry.rpm}",
+                            text = if (isConnected) "$activeRpm" else "—",
                             fontSize = 28.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
-                            color = if (telemetry.rpm >= 6500) RedDanger else CyanAccent
+                            color = if (activeRpm >= 6500) RedDanger else CyanAccent
                         )
                         Text(
                             text = "RPM",
@@ -409,7 +757,7 @@ private fun TachometerClusterCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "${telemetry.speedKmh}",
+                        text = if (isConnected) "$activeSpeed" else "—",
                         fontSize = if (compact) 46.sp else 54.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -417,24 +765,19 @@ private fun TachometerClusterCard(
                     )
                     Text(
                         text = "km/h",
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         color = TextSecondary,
                         fontWeight = FontWeight.SemiBold
                     )
-                    GearAndEcoRow(telemetry = telemetry)
+                    if (isConnected) {
+                        GearAndEcoRow(telemetry = telemetry)
+                    }
                     Text(
-                        text = "Consumo: $instantConsumptionText",
-                        color = EmeraldPrimary,
+                        text = instantConsumptionText,
+                        color = if (isConnected) EmeraldPrimary else TextSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "TPS ${telemetry.throttlePct.toInt()}%",
-                        color = TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -456,14 +799,14 @@ private fun TachometerClusterCard(
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "${telemetry.rpm} RPM",
-                            color = if (telemetry.rpm >= 6500) RedDanger else CyanAccent,
+                            text = if (isConnected) "$activeRpm RPM" else "— RPM",
+                            color = if (activeRpm >= 6500) RedDanger else CyanAccent,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
                         Text(
-                            text = "${telemetry.speedKmh}",
+                            text = if (isConnected) "$activeSpeed" else "—",
                             fontSize = if (compact) 48.sp else 58.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
@@ -471,12 +814,14 @@ private fun TachometerClusterCard(
                         )
                         Text(
                             text = "km/h",
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             color = TextSecondary,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        GearAndEcoRow(telemetry = telemetry)
+                        if (isConnected) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            GearAndEcoRow(telemetry = telemetry)
+                        }
                     }
                 }
 
@@ -486,24 +831,17 @@ private fun TachometerClusterCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${telemetry.rpm} RPM",
-                        color = if (telemetry.rpm >= 6500) RedDanger else CyanAccent,
+                        text = "Consumo: $instantConsumptionText",
+                        color = if (isConnected) EmeraldPrimary else TextSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
                     Text(
-                        text = instantConsumptionText,
-                        color = EmeraldPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        text = "TPS ${telemetry.throttlePct.toInt()}%",
+                        text = if (isConnected) "TPS ${telemetry.throttlePct.toInt()}%" else "TPS —",
                         color = TextSecondary,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -616,32 +954,30 @@ private fun GearAndEcoRow(telemetry: TelemetryData) {
             )
         }
 
-        Surface(
-            color = if (telemetry.isEcoActive) EmeraldPrimary.copy(alpha = 0.2f)
-            else AutoSurfaceElevated,
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(
-                1.dp,
-                if (telemetry.isEcoActive) EmeraldPrimary else AutoBorder
-            )
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+        if (telemetry.isEcoActive) {
+            Surface(
+                color = EmeraldPrimary.copy(alpha = 0.2f),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, EmeraldPrimary)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Eco,
-                    contentDescription = null,
-                    tint = if (telemetry.isEcoActive) EmeraldPrimary else TextMuted,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "ECO",
-                    color = if (telemetry.isEcoActive) EmeraldPrimary else TextMuted,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Eco,
+                        contentDescription = "Modo econômico ativo",
+                        tint = EmeraldPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "ECO",
+                        color = EmeraldPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
             }
         }
     }
@@ -651,23 +987,44 @@ private fun GearAndEcoRow(telemetry: TelemetryData) {
 private fun MetricDisplayCard(
     modifier: Modifier = Modifier,
     metric: DashboardMetric,
-    telemetry: TelemetryData
+    telemetry: TelemetryData,
+    isConnected: Boolean
 ) {
     val isMoving = telemetry.speedKmh > 3
     val isIdle = telemetry.rpm in 650..1150 && telemetry.speedKmh <= 2
     val isWarm = telemetry.coolantTempC >= 70
+    val hasEngineReading = isConnected && telemetry.rpm > 0
 
-    val render = when (metric) {
+    val render = if (!isConnected) {
+        MetricRender(
+            value = "—",
+            unit = metric.unit,
+            progress = 0f,
+            idealMin = 0f,
+            idealMax = 1f,
+            hasZone = false,
+            hasValidReading = false,
+            accent = TextSecondary,
+            reference = "Desconectado",
+            alertMessage = null,
+            isCritical = false,
+            isWarning = false
+        )
+    } else when (metric) {
         DashboardMetric.COOLANT_TEMP -> {
-            val overheat = telemetry.coolantTempC >= 103
-            val coldThermostat = telemetry.coolantTempC in 1..69 && telemetry.rpm > 600
+            val valid = telemetry.coolantTempC > -20 && (telemetry.rpm > 0 || telemetry.coolantTempC > 0)
+            val overheat = valid && telemetry.coolantTempC >= 103
+            val coldThermostat = valid && telemetry.coolantTempC in 1..69 && telemetry.rpm > 600
             MetricRender(
-                value = "${telemetry.coolantTempC}",
+                value = if (valid) "${telemetry.coolantTempC}" else "—",
                 unit = "°C",
                 progress = ((telemetry.coolantTempC - 20f) / 100f).coerceIn(0.02f, 1f),
                 idealMin = (88f - 20f) / 100f,
                 idealMax = (100f - 20f) / 100f,
+                hasZone = valid,
+                hasValidReading = valid,
                 accent = when {
+                    !valid -> TextSecondary
                     overheat -> RedDanger
                     coldThermostat -> AmberAlert
                     else -> EmeraldPrimary
@@ -675,7 +1032,7 @@ private fun MetricDisplayCard(
                 reference = "Ideal: 88–100 °C",
                 alertMessage = when {
                     overheat -> "Superaquecimento!"
-                    coldThermostat -> "Abaixo (<70 °C)"
+                    coldThermostat -> "Motor frio (<70 °C)"
                     else -> null
                 },
                 isCritical = overheat,
@@ -683,11 +1040,9 @@ private fun MetricDisplayCard(
             )
         }
         DashboardMetric.INSTANT_CONSUMPTION -> {
-            val valStr = if (isMoving) {
-                String.format(Locale.getDefault(), "%.1f", telemetry.instantConsumptionKmL)
-            } else {
-                String.format(Locale.getDefault(), "%.2f", telemetry.instantLitersPerHour)
-            }
+            val valStr = if (!hasEngineReading) "—"
+            else if (isMoving) PtBrFormat.decimal(telemetry.instantConsumptionKmL, 1)
+            else PtBrFormat.decimal(telemetry.instantLitersPerHour, 2)
             val u = if (isMoving) "km/L" else "L/h"
             MetricRender(
                 value = valStr,
@@ -696,6 +1051,8 @@ private fun MetricDisplayCard(
                 else (telemetry.instantLitersPerHour / 4f).coerceIn(0.02f, 1f),
                 idealMin = if (isMoving) 8f / 20f else 0.7f / 4f,
                 idealMax = if (isMoving) 15f / 20f else 1.2f / 4f,
+                hasZone = hasEngineReading,
+                hasValidReading = hasEngineReading,
                 accent = if (isMoving && telemetry.instantConsumptionKmL < 6.5f) AmberAlert else EmeraldPrimary,
                 reference = if (isMoving) "Ideal: 8–15 km/L" else "Ideal: 0,7–1,2 L/h",
                 alertMessage = null,
@@ -703,28 +1060,35 @@ private fun MetricDisplayCard(
                 isWarning = false
             )
         }
-        DashboardMetric.TRIP_AVERAGE -> MetricRender(
-            value = String.format(Locale.getDefault(), "%.1f", telemetry.tripAverageKmL),
-            unit = "km/L",
-            progress = (telemetry.tripAverageKmL / 20f).coerceIn(0.02f, 1f),
-            idealMin = 8f / 20f,
-            idealMax = 15f / 20f,
-            accent = EmeraldPrimary,
-            reference = "Ideal: 8–15 km/L",
-            alertMessage = null,
-            isCritical = false,
-            isWarning = false
-        )
+        DashboardMetric.TRIP_AVERAGE -> {
+            val valid = telemetry.tripAverageKmL > 0f
+            MetricRender(
+                value = if (valid) PtBrFormat.decimal(telemetry.tripAverageKmL, 1) else "—",
+                unit = "km/L",
+                progress = (telemetry.tripAverageKmL / 20f).coerceIn(0.02f, 1f),
+                idealMin = 8f / 20f,
+                idealMax = 15f / 20f,
+                hasZone = valid,
+                hasValidReading = valid,
+                accent = EmeraldPrimary,
+                reference = "Ideal: 8–15 km/L",
+                alertMessage = null,
+                isCritical = false,
+                isWarning = false
+            )
+        }
         DashboardMetric.ENGINE_LOAD -> {
             val highIdleLoad = isIdle && isWarm && telemetry.engineLoadPct > 35f
             MetricRender(
-                value = "${telemetry.engineLoadPct.toInt()}",
+                value = if (hasEngineReading) "${telemetry.engineLoadPct.toInt()}" else "—",
                 unit = "%",
                 progress = (telemetry.engineLoadPct / 100f).coerceIn(0.02f, 1f),
                 idealMin = 0.18f,
-                idealMax = 0.65f,
-                accent = if (highIdleLoad || telemetry.engineLoadPct > 85f) AmberAlert else CyanAccent,
-                reference = "Lenta: 18–30%",
+                idealMax = 0.30f,
+                hasZone = false,
+                hasValidReading = hasEngineReading,
+                accent = if (highIdleLoad) AmberAlert else CyanAccent,
+                reference = "Na lenta: 18–30%",
                 alertMessage = if (highIdleLoad) "Carga alta na lenta" else null,
                 isCritical = false,
                 isWarning = highIdleLoad
@@ -734,14 +1098,16 @@ private fun MetricDisplayCard(
             val boost = telemetry.boostPressureBar
             val vacuumLeak = isIdle && isWarm && boost > -0.45f
             MetricRender(
-                value = String.format(Locale.getDefault(), "%+.2f", boost),
+                value = if (hasEngineReading) PtBrFormat.signedDecimal(boost, 2) else "—",
                 unit = "bar",
                 progress = ((boost + 0.8f) / 1.2f).coerceIn(0.02f, 1f),
-                idealMin = (-0.75f + 0.8f) / 1.2f,
-                idealMax = (-0.50f + 0.8f) / 1.2f,
+                idealMin = 0f,
+                idealMax = 1f,
+                hasZone = false,
+                hasValidReading = hasEngineReading,
                 accent = if (vacuumLeak) AmberAlert else CyanAccent,
-                reference = "Lenta: -0,75 a -0,50",
-                alertMessage = if (vacuumLeak) "Vácuo baixo" else null,
+                reference = "Na lenta: -0,75 a -0,50",
+                alertMessage = if (vacuumLeak) "Vácuo baixo na lenta" else null,
                 isCritical = false,
                 isWarning = vacuumLeak
             )
@@ -749,27 +1115,31 @@ private fun MetricDisplayCard(
         DashboardMetric.THROTTLE_TPS -> {
             val highIdleTps = isIdle && isWarm && telemetry.throttlePct > 20f
             MetricRender(
-                value = "${telemetry.throttlePct.toInt()}",
+                value = if (hasEngineReading) "${telemetry.throttlePct.toInt()}" else "—",
                 unit = "%",
                 progress = (telemetry.throttlePct / 100f).coerceIn(0.02f, 1f),
                 idealMin = 0.10f,
-                idealMax = 0.45f,
+                idealMax = 0.16f,
+                hasZone = false,
+                hasValidReading = hasEngineReading,
                 accent = if (highIdleTps) AmberAlert else CyanAccent,
-                reference = "Lenta: 10–16%",
-                alertMessage = if (highIdleTps) "TPS alto" else null,
+                reference = "Na lenta: 10–16%",
+                alertMessage = if (highIdleTps) "TPS alto na lenta" else null,
                 isCritical = false,
                 isWarning = highIdleTps
             )
         }
         DashboardMetric.INTAKE_TEMP -> {
-            val sensorFault = telemetry.rpm > 0 && (telemetry.intakeAirTempC <= -30 || telemetry.intakeAirTempC >= 85)
+            val sensorFault = hasEngineReading && (telemetry.intakeAirTempC <= -30 || telemetry.intakeAirTempC >= 85)
             MetricRender(
-                value = "${telemetry.intakeAirTempC}",
+                value = if (hasEngineReading) "${telemetry.intakeAirTempC}" else "—",
                 unit = "°C",
                 progress = ((telemetry.intakeAirTempC + 10f) / 90f).coerceIn(0.02f, 1f),
                 idealMin = (25f + 10f) / 90f,
                 idealMax = (60f + 10f) / 90f,
-                accent = if (sensorFault) RedDanger else AmberAlert,
+                hasZone = hasEngineReading,
+                hasValidReading = hasEngineReading,
+                accent = if (sensorFault) RedDanger else EmeraldPrimary,
                 reference = "Ideal: 25–60 °C",
                 alertMessage = if (sensorFault) "Sensor IAT fora!" else null,
                 isCritical = sensorFault,
@@ -777,16 +1147,19 @@ private fun MetricDisplayCard(
             )
         }
         DashboardMetric.BATTERY_VOLTAGE -> {
-            val noCharge = telemetry.rpm > 600 && telemetry.batteryVoltage in 1f..13.1f
-            val overCharge = telemetry.batteryVoltage > 14.8f
-            val lowStatic = telemetry.rpm <= 600 && telemetry.batteryVoltage in 1f..11.8f
+            val valid = telemetry.batteryVoltage > 0.5f
+            val noCharge = valid && telemetry.rpm > 600 && telemetry.batteryVoltage <= 13.1f
+            val overCharge = valid && telemetry.batteryVoltage > 14.8f
+            val lowStatic = valid && telemetry.rpm <= 600 && telemetry.batteryVoltage <= 11.8f
             val critical = noCharge || overCharge || lowStatic
             MetricRender(
-                value = String.format(Locale.getDefault(), "%.1f", telemetry.batteryVoltage),
+                value = if (valid) PtBrFormat.decimal(telemetry.batteryVoltage, 1) else "—",
                 unit = "V",
                 progress = ((telemetry.batteryVoltage - 10f) / 5.5f).coerceIn(0.02f, 1f),
                 idealMin = (13.6f - 10f) / 5.5f,
                 idealMax = (14.4f - 10f) / 5.5f,
+                hasZone = valid,
+                hasValidReading = valid,
                 accent = if (critical) RedDanger else EmeraldPrimary,
                 reference = "Ideal: 13,6–14,4 V",
                 alertMessage = when {
@@ -800,13 +1173,16 @@ private fun MetricDisplayCard(
             )
         }
         DashboardMetric.FUEL_LEVEL -> {
-            val lowFuel = telemetry.fuelLevelPct in 1f..15f
+            val valid = telemetry.fuelLevelPct > 0f
+            val lowFuel = valid && telemetry.fuelLevelPct <= 15f
             MetricRender(
-                value = "${telemetry.fuelLevelPct.toInt()}",
+                value = if (valid) "${telemetry.fuelLevelPct.toInt()}" else "—",
                 unit = "%",
                 progress = (telemetry.fuelLevelPct / 100f).coerceIn(0.02f, 1f),
                 idealMin = 0.15f,
                 idealMax = 1.0f,
+                hasZone = valid,
+                hasValidReading = valid,
                 accent = if (lowFuel) AmberAlert else EmeraldPrimary,
                 reference = "Mínimo: 15%",
                 alertMessage = if (lowFuel) "Reserva" else null,
@@ -828,7 +1204,9 @@ private fun MetricDisplayCard(
     }
 
     Card(
-        modifier = modifier,
+        modifier = modifier.semantics {
+            contentDescription = "${metric.label}: ${render.value} ${render.unit}, ${render.alertMessage ?: render.reference}"
+        },
         colors = CardDefaults.cardColors(containerColor = containerBg),
         border = BorderStroke(if (render.isCritical || render.isWarning) 1.5.dp else 1.dp, borderColor),
         shape = RoundedCornerShape(16.dp)
@@ -842,33 +1220,35 @@ private fun MetricDisplayCard(
                 Text(
                     text = metric.label,
                     color = if (render.isCritical || render.isWarning) TextPrimary else TextSecondary,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )
-                val zoneTag = when {
-                    render.progress < render.idealMin -> "Abaixo"
-                    render.progress > render.idealMax -> "Acima"
-                    else -> "Ideal"
+                if (render.hasValidReading && render.hasZone) {
+                    val zoneTag = when {
+                        render.progress < render.idealMin -> "Abaixo"
+                        render.progress > render.idealMax -> "Acima"
+                        else -> "Ideal"
+                    }
+                    val zoneColor = when {
+                        render.progress < render.idealMin -> AmberAlert
+                        render.progress > render.idealMax -> RedDanger
+                        else -> EmeraldPrimary
+                    }
+                    Text(
+                        text = zoneTag,
+                        color = zoneColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-                val zoneColor = when {
-                    render.progress < render.idealMin -> AmberAlert
-                    render.progress > render.idealMax -> RedDanger
-                    else -> EmeraldPrimary
-                }
-                Text(
-                    text = zoneTag,
-                    color = zoneColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
             Spacer(modifier = Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = render.value,
-                    color = TextPrimary,
+                    color = if (render.hasValidReading) TextPrimary else TextSecondary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 26.sp
@@ -883,24 +1263,49 @@ private fun MetricDisplayCard(
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
-            RangeGaugeBar(
-                progress = render.progress,
-                idealMin = render.idealMin,
-                idealMax = render.idealMax,
-                pointerColor = render.accent
-            )
+            if (render.hasValidReading && render.hasZone) {
+                RangeGaugeBar(
+                    progress = render.progress,
+                    idealMin = render.idealMin,
+                    idealMax = render.idealMax,
+                    pointerColor = render.accent
+                )
+            } else if (render.hasValidReading) {
+                LinearProgressIndicator(
+                    progress = { render.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = render.accent,
+                    trackColor = AutoSurfaceElevated
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(AutoSurfaceElevated)
+                )
+            }
             Spacer(modifier = Modifier.height(5.dp))
             Text(
-                text = render.alertMessage ?: render.reference,
-                color = when {
-                    render.isCritical -> RedDanger
-                    render.isWarning -> AmberAlert
-                    else -> TextSecondary
-                },
+                text = render.reference,
+                color = TextSecondary,
                 fontSize = 12.sp,
-                fontWeight = if (render.alertMessage != null) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1
             )
+            if (render.alertMessage != null) {
+                Text(
+                    text = render.alertMessage,
+                    color = if (render.isCritical) RedDanger else AmberAlert,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -989,6 +1394,8 @@ private data class MetricRender(
     val progress: Float,
     val idealMin: Float,
     val idealMax: Float,
+    val hasZone: Boolean,
+    val hasValidReading: Boolean,
     val accent: Color,
     val reference: String,
     val alertMessage: String?,
@@ -1007,7 +1414,39 @@ private fun TemplateEditorDialog(
     var name by remember { mutableStateOf(initial.name) }
     var showTach by remember { mutableStateOf(initial.showTachometerCluster) }
     var clusterStyle by remember { mutableStateOf(initial.clusterStyle) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     val selectedMetrics = remember { mutableStateListOf<DashboardMetric>().apply { addAll(initial.metrics) } }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = AutoSurface,
+            title = { Text("Excluir painel?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "O painel '${initial.name}' será removido.",
+                    color = TextSecondary,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RedDanger)
+                ) {
+                    Text("Excluir", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancelar", color = TextSecondary)
+                }
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1022,13 +1461,13 @@ private fun TemplateEditorDialog(
                     text = "Configurar Painel",
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp
+                    fontSize = 18.sp
                 )
                 if (canDelete) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { showDeleteConfirm = true }, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Excluir Template",
+                            contentDescription = "Excluir painel",
                             tint = RedDanger
                         )
                     }
@@ -1042,8 +1481,8 @@ private fun TemplateEditorDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nome do Template") },
+                    onValueChange = { name = it.take(22) },
+                    label = { Text("Nome do Painel (máx. 22)") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = CyanAccent,
@@ -1055,14 +1494,16 @@ private fun TemplateEditorDialog(
                 )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Conta-giros + Velocímetro",
                         color = TextPrimary,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Switch(
@@ -1079,7 +1520,7 @@ private fun TemplateEditorDialog(
                     Text(
                         text = "Estilo do Mostrador Principal:",
                         color = TextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     ClusterStyle.entries.forEach { style ->
@@ -1087,42 +1528,45 @@ private fun TemplateEditorDialog(
                         FilterChip(
                             selected = isSelected,
                             onClick = { clusterStyle = style },
-                            label = { Text(style.label, fontSize = 12.sp) },
-                            modifier = Modifier.fillMaxWidth()
+                            label = { Text(style.label, fontSize = 13.sp) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         )
                     }
                 }
 
                 Text(
-                    text = "Displays deste Painel (apenas os marcados serão lidos no OBD2):",
+                    text = "Displays deste Painel (mínimo 1):",
                     color = TextSecondary,
-                    fontSize = 12.sp
+                    fontSize = 13.sp
                 )
 
                 DashboardMetric.entries.forEach { metric ->
                     val checked = selectedMetrics.contains(metric)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable {
+                                if (checked) selectedMetrics.remove(metric)
+                                else selectedMetrics.add(metric)
+                            },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
                             checked = checked,
-                            onCheckedChange = { isChecked ->
-                                if (isChecked) {
-                                    if (!selectedMetrics.contains(metric)) selectedMetrics.add(metric)
-                                } else {
-                                    selectedMetrics.remove(metric)
-                                }
-                            },
+                            onCheckedChange = null,
                             colors = CheckboxDefaults.colors(
                                 checkedColor = EmeraldPrimary,
                                 uncheckedColor = TextSecondary
                             )
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "${metric.label} (${metric.unit})",
                             color = TextPrimary,
-                            fontSize = 13.sp
+                            fontSize = 14.sp
                         )
                     }
                 }
@@ -1130,10 +1574,11 @@ private fun TemplateEditorDialog(
         },
         confirmButton = {
             Button(
+                enabled = selectedMetrics.isNotEmpty(),
                 onClick = {
                     onSave(
                         initial.copy(
-                            name = name.ifBlank { "Painel Personalizado" },
+                            name = name.ifBlank { "Painel" },
                             showTachometerCluster = showTach,
                             clusterStyle = clusterStyle,
                             metrics = selectedMetrics.toList()

@@ -110,12 +110,16 @@ object ObdPidParser {
 
     fun parseBatteryVoltage(raw: String): Float? {
         val cleaned = cleanResponse(raw)
-        val match = Regex("(\\d+[.,]\\d+)").find(cleaned) ?: return null
-        return match.groupValues[1].replace(",", ".").toFloatOrNull()
+        if (cleaned.isBlank() || isErrorResponse(cleaned)) return null
+        val match = Regex("(\\d{1,2}[.,]\\d{1,2})\\s*V?", RegexOption.IGNORE_CASE).find(cleaned)
+            ?: return null
+        val value = match.groupValues[1].replace(",", ".").toFloatOrNull() ?: return null
+        return value.takeIf { it in 6.0f..18.0f }
     }
 
     /**
      * Decodifica códigos DTC de respostas Mode 03 ("43 ...") ou Mode 07 ("47 ...").
+     * Trata o byte de contagem presente em respostas CAN (ISO 15765-4).
      */
     fun parseDtcResponse(raw: String, severity: DtcSeverity): List<DtcInfo> {
         val cleaned = cleanResponse(raw)
@@ -126,7 +130,15 @@ object ObdPidParser {
         val headerIdx = tokens.indexOfFirst { it.equals(expectedHeader, ignoreCase = true) }
         if (headerIdx == -1) return emptyList()
 
-        val dataBytes = tokens.drop(headerIdx + 1).mapNotNull { it.toIntOrNull(16) }
+        val rawDataBytes = tokens.drop(headerIdx + 1).mapNotNull { it.toIntOrNull(16) }
+        // Em protocolo CAN, o byte logo após 43/47 indica a quantidade de DTCs (tamanho ímpar de bytes)
+        val dataBytes = if (rawDataBytes.size >= 3 && rawDataBytes.size % 2 == 1 &&
+            rawDataBytes[0] in 0..((rawDataBytes.size - 1) / 2)
+        ) {
+            rawDataBytes.drop(1)
+        } else {
+            rawDataBytes
+        }
         val result = mutableListOf<DtcInfo>()
 
         var i = 0

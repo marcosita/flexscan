@@ -5,7 +5,7 @@ enum class DashboardMetric(
     val unit: String,
     val isHighPriority: Boolean
 ) {
-    COOLANT_TEMP("Arrefecimento", "°C", isHighPriority = false),
+    COOLANT_TEMP("Arrefec.", "°C", isHighPriority = false),
     INSTANT_CONSUMPTION("Consumo Inst.", "km/L", isHighPriority = true),
     TRIP_AVERAGE("Média Viagem", "km/L", isHighPriority = true),
     ENGINE_LOAD("Carga Motor", "%", isHighPriority = true),

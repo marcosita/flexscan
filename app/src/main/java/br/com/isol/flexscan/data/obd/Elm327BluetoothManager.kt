@@ -17,6 +17,7 @@ import br.com.isol.flexscan.domain.model.ConnectionState
 import br.com.isol.flexscan.domain.model.ConnectionStatus
 import br.com.isol.flexscan.domain.model.ConsumptionCalcMode
 import br.com.isol.flexscan.domain.model.ConsumptionCalculator
+import br.com.isol.flexscan.domain.model.ConsumptionSample
 import br.com.isol.flexscan.domain.model.DashboardMetric
 import br.com.isol.flexscan.domain.model.DashboardTemplate
 import br.com.isol.flexscan.domain.model.DtcInfo
@@ -66,6 +67,9 @@ class Elm327BluetoothManager(private val context: Context) {
     private val _telemetry = MutableStateFlow(TelemetryData())
     val telemetry: StateFlow<TelemetryData> = _telemetry.asStateFlow()
 
+    private val _consumptionSamples = MutableStateFlow<List<ConsumptionSample>>(emptyList())
+    val consumptionSamples: StateFlow<List<ConsumptionSample>> = _consumptionSamples.asStateFlow()
+
     private val _discoveredDevices = MutableStateFlow<List<PairedBluetoothDevice>>(emptyList())
     val discoveredDevices: StateFlow<List<PairedBluetoothDevice>> = _discoveredDevices.asStateFlow()
 
@@ -76,10 +80,20 @@ class Elm327BluetoothManager(private val context: Context) {
     private var pendingPairCallback: ((Boolean) -> Unit)? = null
     private var pendingPairAddress: String? = null
     private val unsupportedPids = mutableSetOf<String>()
+    private val noDataCounts = mutableMapOf<String, Int>()
     private var onSessionEndedListener: ((TelemetryData, Long) -> Unit)? = null
+    private var onMafUnsupportedListener: (() -> Unit)? = null
+
+    @Volatile
+    var currentSessionStartMs: Long = 0L
+        private set
 
     fun setOnSessionEndedListener(listener: (TelemetryData, Long) -> Unit) {
         onSessionEndedListener = listener
+    }
+
+    fun setOnMafUnsupportedListener(listener: () -> Unit) {
+        onMafUnsupportedListener = listener
     }
 
     fun hasBluetoothConnectPermission(): Boolean {
@@ -267,6 +281,7 @@ class Elm327BluetoothManager(private val context: Context) {
     ): Boolean = withContext(Dispatchers.IO) {
         disconnect()
         unsupportedPids.clear()
+        noDataCounts.clear()
 
         val adapter = bluetoothAdapter
         if (adapter == null || !adapter.isEnabled) {
@@ -325,11 +340,13 @@ class Elm327BluetoothManager(private val context: Context) {
                 return@withContext false
             }
 
+            val atrStartNs = System.nanoTime()
             val batteryV = ObdPidParser.parseBatteryVoltage(sendCommandWithRetry("ATRV")) ?: 12.6f
+            val measuredLatency = ((System.nanoTime() - atrStartNs) / 1_000_000L).toInt().coerceIn(1, 2000)
             _connectionStatus.value = ConnectionStatus(
                 state = ConnectionState.CONNECTED,
                 deviceName = deviceName,
-                latencyMs = 24,
+                latencyMs = measuredLatency,
                 batteryVoltage = batteryV,
                 statusMessage = "ELM327 Conectado"
             )
@@ -356,28 +373,55 @@ class Elm327BluetoothManager(private val context: Context) {
     }
 
     private suspend fun initializeElm327(): Boolean {
-        // ATS0 remove espaços; ATAT2 ativa timing adaptativo agressivo; ATST19 reduz timeout para ~100ms
-        val initCommands = listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATAT2", "ATST19", "ATSP0")
+        // ATST32 (~200ms) evita cortes prematuros em ECUs KWP2000/ISO 9141 lentas (ex.: Gol G4)
+        val initCommands = listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATAT2", "ATST32", "ATSP0")
         for (cmd in initCommands) {
-            val response = sendCommandWithRetry(cmd, timeoutMs = if (cmd == "ATZ") 2500L else 900L)
-            if (response.isBlank() && cmd == "ATZ") {
-                return false
+            val response = sendCommandWithRetry(cmd, timeoutMs = if (cmd == "ATZ") 2500L else 1000L)
+            val upper = response.uppercase()
+            if (cmd == "ATZ") {
+                if (response.isBlank()) return false
+            } else {
+                if (upper.isBlank() || upper.contains("?")) return false
+                if (!upper.contains("OK") && cmd != "ATAT2") return false
             }
-            delay(if (cmd == "ATZ") 300L else 40L)
+            delay(if (cmd == "ATZ") 300L else 50L)
+        }
+        // Sondagem de protocolo (BUS INIT) com timeout generoso para KWP/ISO 9141
+        val probe = sendCommandWithRetry("0100", timeoutMs = 5000L, retries = 2)
+        val probeUpper = probe.uppercase()
+        if (probeUpper.contains("UNABLE TO CONNECT") || probeUpper.contains("BUS INIT: ...ERROR")) {
+            return false
         }
         return true
     }
 
-    private suspend fun queryPidFast(pidCommand: String, allowCacheUnsupported: Boolean = true): String {
+    private suspend fun queryPidFast(
+        pidCommand: String,
+        allowCacheUnsupported: Boolean = true,
+        ecuResponding: Boolean = true,
+        timeoutMs: Long = 600L
+    ): String {
         if (allowCacheUnsupported && pidCommand in unsupportedPids) return ""
-        val response = sendCommandWithRetry(pidCommand, timeoutMs = 450L, retries = 1)
+        val response = sendCommandWithRetry(pidCommand, timeoutMs = timeoutMs, retries = 1)
         val upper = response.uppercase()
-        if (upper.contains("NO DATA") || upper.contains("?") || upper.contains("UNABLE TO CONNECT")) {
-            if (allowCacheUnsupported) {
-                unsupportedPids.add(pidCommand)
+        if (upper.contains("NO DATA")) {
+            if (allowCacheUnsupported && ecuResponding) {
+                val count = (noDataCounts[pidCommand] ?: 0) + 1
+                noDataCounts[pidCommand] = count
+                if (count >= 3) {
+                    unsupportedPids.add(pidCommand)
+                    if (pidCommand == "01101") {
+                        onMafUnsupportedListener?.invoke()
+                    }
+                }
             }
             return ""
         }
+        if (upper.contains("?") || upper.contains("UNABLE TO CONNECT") || response.isBlank()) {
+            // Falha transitória de barramento: nunca cacheia como PID inexistente
+            return ""
+        }
+        noDataCounts.remove(pidCommand)
         return response
     }
 
@@ -390,11 +434,14 @@ class Elm327BluetoothManager(private val context: Context) {
         pollingJob = scope.launch(Dispatchers.IO) {
             var cycleCount = 0
             var ecuSilentCycles = 0
-            var ecuSleeping = false
-            var sessionStartMs = System.currentTimeMillis()
+            val sessionStartMs = System.currentTimeMillis()
+            currentSessionStartMs = sessionStartMs
             var lastCycleNs = System.nanoTime()
             var tripDistanceKm = 0f
             var tripLitersUsed = 0f
+            val kmLSmoother = ConsumptionCalculator.MovingAverageFilter(windowMs = 3000L)
+            var lastSampleMs = 0L
+            _consumptionSamples.value = emptyList()
 
             var coolantTemp = 0
             var intakeTemp = 25
@@ -407,44 +454,33 @@ class Elm327BluetoothManager(private val context: Context) {
                 val metrics = template.metrics.toSet()
                 val startNs = System.nanoTime()
 
-                // Sempre lê RPM para detectar ignição ligada/desligada e calcular consumo
-                val rpmRaw = queryPidFast("010C1", allowCacheUnsupported = false)
+                // Primeira leitura de RPM usa timeout maior para cobrir BUS INIT lento (KWP/ISO 9141)
+                val rpmTimeout = if (cycleCount == 0) 2000L else 650L
+                val rpmRaw = queryPidFast("010C1", allowCacheUnsupported = false, ecuResponding = false, timeoutMs = rpmTimeout)
                 val parsedRpm = ObdPidParser.parseRpm(rpmRaw)
 
                 if (parsedRpm == null) {
                     ecuSilentCycles++
                     if (ecuSilentCycles >= 3) {
-                        if (!ecuSleeping) {
-                            ecuSleeping = true
-                            val snapshot = _telemetry.value
-                            if (snapshot.tripDistanceKm >= 0.05f || snapshot.tripLitersUsed >= 0.01f) {
-                                onSessionEndedListener?.invoke(snapshot, sessionStartMs)
-                            }
-                            tripDistanceKm = 0f
-                            tripLitersUsed = 0f
-                            coolantTemp = 0
-                            intakeTemp = 25
-                            fuelLevel = 0f
-                            _telemetry.value = TelemetryData()
-                            _connectionStatus.value = _connectionStatus.value.copy(
-                                statusMessage = "Veículo desligado • Aguardando ignição..."
-                            )
+                        // ECU parou de responder: fecha o socket como desconexão real para reconexão limpa
+                        val snapshot = _telemetry.value
+                        if (snapshot.tripDistanceKm >= 0.05f || snapshot.tripLitersUsed >= 0.01f) {
+                            onSessionEndedListener?.invoke(snapshot, sessionStartMs)
                         }
-                        delay(1000L)
-                        lastCycleNs = System.nanoTime()
-                        continue
+                        closeSocketStreams()
+                        _telemetry.value = TelemetryData()
+                        _consumptionSamples.value = emptyList()
+                        _connectionStatus.value = ConnectionStatus(
+                            state = ConnectionState.DISCONNECTED,
+                            statusMessage = "Veículo desligado • Desconectado"
+                        )
+                        return@launch
                     }
+                    delay(350L)
+                    lastCycleNs = System.nanoTime()
+                    continue
                 } else {
                     ecuSilentCycles = 0
-                    if (ecuSleeping) {
-                        ecuSleeping = false
-                        unsupportedPids.clear()
-                        sessionStartMs = System.currentTimeMillis()
-                        lastCycleNs = System.nanoTime()
-                        _connectionStatus.value = _connectionStatus.value.copy(
-                            statusMessage = "ELM327 Conectado"
-                        )
-                    }
                 }
 
                 val needThrottle = template.showTachometerCluster || metrics.contains(DashboardMetric.THROTTLE_TPS)
@@ -486,9 +522,8 @@ class Elm327BluetoothManager(private val context: Context) {
 
                 // --- BAIXA PRIORIDADE (a cada 10 ciclos) ---
                 if (cycleCount % 10 == 0) {
-                    if (metrics.contains(DashboardMetric.COOLANT_TEMP)) {
-                        coolantTemp = ObdPidParser.parseCoolantTemp(queryPidFast("01051")) ?: coolantTemp
-                    }
+                    // Temperatura do motor sempre lida para exibir no marcador vertical do Painel
+                    coolantTemp = ObdPidParser.parseCoolantTemp(queryPidFast("01051")) ?: coolantTemp
                     if (metrics.contains(DashboardMetric.INTAKE_TEMP) ||
                         profile.consumptionCalcMode == ConsumptionCalcMode.MAP_SPEED_DENSITY
                     ) {
@@ -517,7 +552,19 @@ class Elm327BluetoothManager(private val context: Context) {
                     )
                 } else 0f
 
-                val instantKmL = ConsumptionCalculator.calculateInstantKmPerLiter(speed, litersPerHour)
+                val rawInstantKmL = ConsumptionCalculator.calculateInstantKmPerLiter(speed, litersPerHour)
+                val nowMs = System.currentTimeMillis()
+                val instantKmL = kmLSmoother.addAndSmooth(rawInstantKmL, nowMs)
+
+                if (speed > 5 && instantKmL > 0f && (nowMs - lastSampleMs) >= 3000L) {
+                    lastSampleMs = nowMs
+                    val currentList = _consumptionSamples.value
+                    _consumptionSamples.value = (currentList + ConsumptionSample(
+                        kmPerLiter = instantKmL,
+                        speedKmh = speed,
+                        timestampMs = nowMs
+                    )).takeLast(1200)
+                }
 
                 if (rpm > 0) {
                     tripDistanceKm += speed * dtHours
@@ -567,6 +614,7 @@ class Elm327BluetoothManager(private val context: Context) {
                 onSessionEndedListener?.invoke(snapshot, sessionStartMs)
             }
             _telemetry.value = TelemetryData()
+        _consumptionSamples.value = emptyList()
             if (_connectionStatus.value.state == ConnectionState.CONNECTED) {
                 _connectionStatus.value = ConnectionStatus(
                     state = ConnectionState.DISCONNECTED,
@@ -576,20 +624,52 @@ class Elm327BluetoothManager(private val context: Context) {
         }
     }
 
-    suspend fun scanDtcs(): List<DtcInfo> = withContext(Dispatchers.IO) {
-        if (socket?.isConnected != true) return@withContext emptyList()
+    data class DtcScanOutcome(
+        val dtcs: List<DtcInfo>,
+        val isComplete: Boolean,
+        val hasError: Boolean
+    )
+
+    suspend fun scanDtcsWithOutcome(): DtcScanOutcome = withContext(Dispatchers.IO) {
+        if (socket?.isConnected != true) {
+            return@withContext DtcScanOutcome(emptyList(), isComplete = false, hasError = true)
+        }
         val activeRaw = sendCommandWithRetry("03", timeoutMs = 2500L)
         val pendingRaw = sendCommandWithRetry("07", timeoutMs = 2500L)
-        val active = ObdPidParser.parseDtcResponse(activeRaw, DtcSeverity.ACTIVE)
-        val pending = ObdPidParser.parseDtcResponse(pendingRaw, DtcSeverity.PENDING)
-            .filter { pend -> active.none { it.code == pend.code } }
-        active + pending
+
+        val activeValid = activeRaw.isNotBlank() &&
+            (!ObdPidParser.isErrorResponse(activeRaw) || activeRaw.uppercase().contains("NO DATA"))
+        val pendingValid = pendingRaw.isNotBlank() &&
+            (!ObdPidParser.isErrorResponse(pendingRaw) || pendingRaw.uppercase().contains("NO DATA"))
+
+        if (!activeValid && !pendingValid) {
+            return@withContext DtcScanOutcome(emptyList(), isComplete = false, hasError = true)
+        }
+
+        val active = if (activeValid) ObdPidParser.parseDtcResponse(activeRaw, DtcSeverity.ACTIVE) else emptyList()
+        val pending = if (pendingValid) {
+            ObdPidParser.parseDtcResponse(pendingRaw, DtcSeverity.PENDING)
+                .filter { pend -> active.none { it.code == pend.code } }
+        } else emptyList()
+
+        DtcScanOutcome(
+            dtcs = active + pending,
+            isComplete = activeValid && pendingValid,
+            hasError = false
+        )
     }
+
+    suspend fun scanDtcs(): List<DtcInfo> = scanDtcsWithOutcome().dtcs
 
     suspend fun clearDtcs(): Boolean = withContext(Dispatchers.IO) {
         if (socket?.isConnected != true) return@withContext false
+        val current = _telemetry.value
+        if (current.speedKmh > 2 || current.rpm > 200) {
+            // Trava de segurança: exige veículo parado e motor desligado
+            return@withContext false
+        }
         val response = sendCommandWithRetry("04", timeoutMs = 2500L)
-        response.uppercase().contains("44") || !ObdPidParser.isErrorResponse(response)
+        response.uppercase().contains("44")
     }
 
     /**
@@ -613,9 +693,9 @@ class Elm327BluetoothManager(private val context: Context) {
     private suspend fun sendRawCommand(command: String, timeoutMs: Long): String {
         val out = outputStream ?: return ""
         val inp = inputStream ?: return ""
-        return withTimeoutOrNull(timeoutMs) {
+        val result = withTimeoutOrNull(timeoutMs) {
             try {
-                // Limpa buffer residual antes de enviar novo comando
+                // Drena bytes residuais de respostas atrasadas antes de enviar o novo comando
                 while (inp.available() > 0) inp.read()
 
                 out.write("$command\r".toByteArray(Charsets.US_ASCII))
@@ -638,19 +718,30 @@ class Elm327BluetoothManager(private val context: Context) {
             } catch (_: IOException) {
                 ""
             }
-        } ?: ""
+        }
+        if (result == null) {
+            // Se deu timeout, drena brevemente para evitar contaminar o próximo comando
+            delay(40L)
+            runCatching { while (inp.available() > 0) inp.read() }
+        }
+        return result ?: ""
     }
 
-    fun disconnect() {
-        pollingJob?.cancel()
-        pollingJob = null
+    private fun closeSocketStreams() {
         runCatching { inputStream?.close() }
         runCatching { outputStream?.close() }
         runCatching { socket?.close() }
         inputStream = null
         outputStream = null
         socket = null
+    }
+
+    fun disconnect() {
+        pollingJob?.cancel()
+        pollingJob = null
+        closeSocketStreams()
         _telemetry.value = TelemetryData()
+        _consumptionSamples.value = emptyList()
         _connectionStatus.value = ConnectionStatus(
             state = ConnectionState.DISCONNECTED,
             statusMessage = "Desconectado"

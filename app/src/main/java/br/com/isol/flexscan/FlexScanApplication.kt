@@ -8,6 +8,11 @@ import br.com.isol.flexscan.data.obd.Elm327BluetoothManager
 import br.com.isol.flexscan.data.obd.ObdSimulatorEngine
 import br.com.isol.flexscan.data.repository.FlexScanRepository
 
+/**
+ * FlexScan OBD2
+ * Desenvolvido por Marcos Lima — Hostwind Brasil - Tecnologia e Marketing
+ * Distribuição gratuita e contato: https://hostwind.com.br
+ */
 class FlexScanApplication : Application() {
 
     val database: FlexScanDatabase by lazy { FlexScanDatabase.getInstance(this) }

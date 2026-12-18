@@ -92,3 +92,18 @@ O APK de debug é gerado em `app/build/outputs/apk/debug/app-debug.apk`.
 ## Histórico de Versões
 
 Consulte todas as novidades e correções detalhadas em [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## Autoria e Distribuição Gratuita
+
+Desenvolvido por **Marcos Lima — Hostwind Brasil · Tecnologia e Marketing**  
+[hostwind.com.br](https://hostwind.com.br)
+
+- **Página de download gratuito:** [https://hostwind.com.br/flexscan](https://hostwind.com.br/flexscan)
+- **WhatsApp de contato / suporte:** [(16) 98206-7041](https://wa.me/5516982067041)
+- **Requisitos:** Android 8.0+ e adaptador ELM327 Bluetooth
+- **Instalação (APK):** ao instalar fora da Play Store, caso o Play Protect exiba aviso, toque em *Mais detalhes → Instalar mesmo assim*.
+- **Espelho de versões:** GitHub Releases mantido com o mesmo número de versão do aplicativo.
+
+

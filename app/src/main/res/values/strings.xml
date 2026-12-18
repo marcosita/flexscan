@@ -1,9 +1,42 @@
 <resources>
     <string name="app_name">FlexScan</string>
-    <string name="nav_dashboard">Painel</string>
-    <string name="nav_consumption">Consumo</string>
-    <string name="nav_diagnostics">Diagnóstico</string>
-    <string name="nav_trips">Viagens</string>
-    <string name="nav_settings">Config.</string>
-</resources>
+    <string name="tab_painel">Painel</string>
+    <string name="tab_viagens">Viagens</string>
+    <string name="tab_diagnostico">Diagnóstico</string>
+    <string name="tab_ajustes">Ajustes</string>
 
+    <string name="status_connected_elm">Conectado ao ELM327</string>
+    <string name="status_reconnecting">Reconectando…</string>
+    <string name="status_connecting">Conectando…</string>
+    <string name="status_disconnected">Desconectado</string>
+    <string name="status_demo">Demonstração</string>
+    <string name="status_error">Erro de conexão</string>
+    <string name="no_live_reading">Sem leitura ao vivo</string>
+
+    <string name="diag_title">Diagnóstico</string>
+    <string name="diag_not_verified">Ainda não verificado</string>
+    <string name="diag_not_verified_hint">Leia os códigos com o carro parado.</string>
+    <string name="diag_scanning">Verificando…</string>
+    <string name="diag_none_found">Nenhum código encontrado nesta leitura</string>
+    <string name="diag_incomplete">Leitura incompleta</string>
+    <string name="diag_failed">Não foi possível concluir</string>
+    <string name="diag_read_action">Ler códigos</string>
+
+    <plurals name="diag_codes_found">
+        <item quantity="one">%d código encontrado</item>
+        <item quantity="other">%d códigos encontrados</item>
+    </plurals>
+
+    <plurals name="trips_count">
+        <item quantity="one">%d viagem</item>
+        <item quantity="other">%d viagens</item>
+    </plurals>
+
+    <string name="developer_authorship">Desenvolvido por Marcos Lima — Hostwind Brasil · Tecnologia e Marketing</string>
+    <string name="developer_website_url">https://hostwind.com.br</string>
+    <string name="developer_download_url">https://flexscan.hostwind.com.br</string>
+    <string name="developer_website_label">flexscan.hostwind.com.br</string>
+    <string name="developer_whatsapp_url">https://wa.me/5516982067041</string>
+    <string name="developer_whatsapp_label">(16) 98206-7041</string>
+    <string name="app_free_distribution">Distribuição gratuita • flexscan.hostwind.com.br</string>
+</resources>
