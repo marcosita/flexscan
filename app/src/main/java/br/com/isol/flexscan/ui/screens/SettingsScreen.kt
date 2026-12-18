@@ -1092,6 +1092,7 @@ private fun AboutSettingsView(onBack: () -> Unit) {
     val websiteLabel = stringResource(R.string.developer_website_label)
     val whatsappUrl = stringResource(R.string.developer_whatsapp_url)
     val whatsappLabel = stringResource(R.string.developer_whatsapp_label)
+    val developerEmail = stringResource(R.string.developer_email)
 
     fun openUrl(url: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -1183,6 +1184,17 @@ private fun AboutSettingsView(onBack: () -> Unit) {
                         .heightIn(min = 48.dp)
                 ) {
                     Text("Falar com o desenvolvedor • WhatsApp $whatsappLabel", color = colors.info, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { openUrl("mailto:$developerEmail?subject=FlexScan") },
+                    border = BorderStroke(1.dp, colors.border),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(developerEmail, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 }
 
                 OutlinedButton(

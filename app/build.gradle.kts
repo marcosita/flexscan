@@ -13,8 +13,8 @@ android {
         applicationId = "br.com.isol.flexscan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0-beta"
+        versionCode = 4
+        versionName = "1.2.1-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -38,5 +38,6 @@
     <string name="developer_website_label">flexscan.hostwind.com.br</string>
     <string name="developer_whatsapp_url">https://wa.me/5516982067041</string>
     <string name="developer_whatsapp_label">(16) 98206-7041</string>
+    <string name="developer_email">contato@hostwind.com.br</string>
     <string name="app_free_distribution">Distribuição gratuita • flexscan.hostwind.com.br</string>
 </resources>
